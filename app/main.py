@@ -11,6 +11,7 @@ from .pipeline import analyze,Result
 ROOT=Path(__file__).resolve().parent.parent
 OUT=ROOT/"output"
 OUT.mkdir(exist_ok=True)
+REPORTS=ROOT/"reports"
 app=FastAPI(title="NEU Grade Intelligence",version="1.0.0",description="3-stage academic analytics; local-only demonstration")
 app.mount("/assets",StaticFiles(directory=str(ROOT/"web")),name="assets")
 app.state.job={"state":"EMPTY","stage":"Chưa có dữ liệu","id":None}
@@ -33,6 +34,9 @@ def _run(jobid,grade_bytes,schedule_bytes):
         for name,frame in [("anomalies",result.sections),("adjustments",result.grades),
                            ("tci",result.students)]:
             frame.to_csv(OUT/f"{name}.csv",index=False,encoding="utf-8-sig")
+        # Per-class weight audit (Phase 1b): scheme, source and formula match rate.
+        REPORTS.mkdir(exist_ok=True)
+        result.weight_audit.to_csv(REPORTS/"weight_audit.csv",index=False,encoding="utf-8-sig")
         (OUT/"summary.json").write_text(json.dumps(result.summary,ensure_ascii=False,indent=2),encoding="utf-8")
         with _lock:
             app.state.result=result
@@ -100,7 +104,8 @@ def section(section_id:str):
     if subset.empty:raise HTTPException(404,"Không tìm thấy lớp học phần")
     grades=r.grades[r.grades.section==section_id]
     cols=["student","score","expected","adjusted_score","gpa_before","gpa_after",
-          "pi_low","pi_high","individual_review","record_status","prior_count"]
+          "pi_low","pi_high","individual_review","record_status","prior_count",
+          "history_status"]
     return {"section":_records(subset)[0],"grades":_records(grades[cols].sort_values("student"))}
 
 @app.get("/api/students")

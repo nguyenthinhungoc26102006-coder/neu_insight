@@ -5,6 +5,7 @@ from app.pipeline import analyze
 from app.engine import read_grade_csv,clean_grades,add_prior_features
 from app.tci import grade_point,label_tci
 from app.config import SETTINGS
+from app.detection import ReferenceIndex
 
 BASE=Path(__file__).resolve().parents[1]
 
@@ -39,3 +40,16 @@ def test_complete_synthetic_pipeline():
     assert np.allclose(x.loc[s.index].values,s.delta_tci.values,atol=.0002)
     assert r.summary["dataset"]["valid_grade_rows"]==5760
     assert r.summary["proposed_sections"]>=1
+    # Phase 0: a class with more than half censored history is never adjusted.
+    blocked=r.sections.censored_fraction>SETTINGS.max_censored_fraction_for_adjustment
+    assert not (r.sections.loc[blocked,"adjustment_status"]=="ADJUSTMENT_PROPOSED").any()
+    assert {"history_status","pi_group"}<=set(r.grades.columns)
+    # Phase 1b: without peer_scheme_mixed every reference class shares the weight scheme.
+    index=ReferenceIndex(r.sections)
+    for _,row in r.sections.iterrows():
+        peers,_,mixed=index.lookup(row)
+        assert mixed==row.peer_scheme_mixed
+        if isinstance(row.weight_scheme,str) and not mixed and len(peers):
+            assert (peers.weight_scheme==row.weight_scheme).all()
+    assert sum(r.summary["weights"]["sections_by_source"].values())==192
+    assert {"weight_scheme","weight_source","weight_match_rate"}<=set(r.sections.columns)

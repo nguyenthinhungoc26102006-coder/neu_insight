@@ -113,6 +113,172 @@ def add_prior_features(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+WEIGHT_COL = "Cơ cấu trọng số suy ra (CC/KTTX/Thi, %)"
+COMPONENTS = ["attendance", "continuous", "exam"]
+WEIGHT_SOURCES = ["DECLARED", "COURSE_TERM_FILLED", "SINGLE_SCORE", "VERIFIED_MATCH", "MISSING"]
+_PROJECT_YES = {"có", "co", "yes", "true", "1", "x"}
+
+
+def is_project(values: pd.Series) -> pd.Series:
+    """'Là đồ án/thực tập/khóa luận' flag as boolean."""
+    return values.astype(str).str.strip().str.lower().isin(_PROJECT_YES)
+
+
+def normalize_scheme(text) -> str | None:
+    """'10/20/70' (CC/KTTX/Thi, %) -> canonical '10/20/70', rescaled to sum 100; None if invalid."""
+    if not isinstance(text, str):
+        return None
+    parts = text.replace(",", ".").replace(" ", "").split("/")
+    try:
+        vals = np.array([float(p) for p in parts], dtype=float)
+    except ValueError:
+        return None
+    if len(vals) != 3 or (vals < 0).any() or vals.sum() <= 0:
+        return None
+    vals = vals / vals.sum() * 100
+    return "/".join(f"{round(v, 2):g}" for v in vals)
+
+
+def scheme_weights(scheme: str) -> np.ndarray:
+    return np.array([float(p) for p in scheme.split("/")]) / 100.0
+
+
+def _mismatch_rate(part: pd.DataFrame, scheme: str, tol: float) -> float:
+    """Share of graded rows with |HP - sum(w*comp)| > tol; a blank component counts as 0."""
+    if not len(part):
+        return np.nan
+    w = scheme_weights(scheme)
+    formula = part[COMPONENTS].fillna(0).to_numpy() @ w
+    return float((np.abs(part["score"].to_numpy() - formula) > tol + 1e-9).mean())
+
+
+def add_weights(df: pd.DataFrame, config) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Class-level weight scheme from the BTC column (Phase 1b); never a free estimate.
+
+    Order for a class with a blank cell: same course+year+semester single declared scheme
+    (COURSE_TERM_FILLED, must pass the match check) -> single-score class (SINGLE_SCORE)
+    -> best declared scheme of the same academic year (VERIFIED_MATCH) -> MISSING.
+    Returns the rows with w_attendance/w_continuous/w_exam, weight_scheme, weight_source,
+    weight_match_rate, weight_scheme_count, and a per-class audit table.
+    """
+    out = df.copy()
+    declared = (out[WEIGHT_COL].map(normalize_scheme) if WEIGHT_COL in out
+                else pd.Series(None, index=out.index, dtype=object))
+    out["_declared"] = declared
+    tol, max_rate = config.weight_match_tolerance, config.weight_max_mismatch_rate
+    verified = config.weight_inference == "verified"
+    graded = out[out.score.notna()]
+    graded_by_section = {s: p for s, p in graded.groupby("section", sort=False)}
+    info = out.groupby("section", sort=False).agg(
+        year=("year", "first"), semester=("semester", "first"), course=("course", "first"),
+        project=("project", "first"), weight_scheme_count=("_declared", "nunique"),
+        declared=("_declared", lambda x: x.mode().iloc[0] if x.notna().any() else None))
+    known = info[info.declared.notna()]
+    course_term = known.groupby(["course", "year", "semester"]).declared.unique().to_dict()
+    year_schemes = known.groupby("year").declared.unique().to_dict()
+    empty = graded.iloc[:0]
+    schemes, sources = [], []
+    for sec, r in info.iterrows():
+        part = graded_by_section.get(sec, empty)
+        scheme, source = None, "MISSING"
+        if r.declared is not None:
+            scheme, source = r.declared, "DECLARED"
+        else:
+            options = course_term.get((r.course, r.year, r.semester), [])
+            if len(options) == 1 and _mismatch_rate(part, options[0], tol) <= max_rate:
+                scheme, source = options[0], "COURSE_TERM_FILLED"
+            elif verified and len(part):
+                present = {c: part[c].notna().any() for c in COMPONENTS}
+                single = [c for c in ("exam", "attendance") if present[c] and sum(present.values()) == 1]
+                if single:
+                    c = single[0]
+                    hit = ((part.score - part[c]).abs() <= config.single_score_tolerance + 1e-9).mean()
+                    if hit >= config.single_score_min_match:
+                        scheme, source = ("0/0/100" if c == "exam" else "100/0/0"), "SINGLE_SCORE"
+                elif all(present.values()):
+                    rates = {s: _mismatch_rate(part, s, tol) for s in year_schemes.get(r.year, [])}
+                    if rates:
+                        best = min(rates, key=lambda s: (rates[s], s))
+                        if rates[best] <= max_rate:
+                            scheme, source = best, "VERIFIED_MATCH"
+        schemes.append(scheme)
+        sources.append(source)
+    info["weight_scheme"] = schemes
+    info["weight_source"] = sources
+    info["weight_match_rate"] = [
+        1 - _mismatch_rate(graded_by_section.get(s, empty), sc, tol) if sc else np.nan
+        for s, sc in zip(info.index, info.weight_scheme)]
+    for col in ["weight_scheme", "weight_source", "weight_match_rate", "weight_scheme_count"]:
+        out[col] = out.section.map(info[col])
+    # Rows keep their own declared scheme (relevant only if a class mixes schemes).
+    row_scheme = out["_declared"].where(out["_declared"].notna(), out["weight_scheme"])
+    w = np.full((len(out), 3), np.nan)
+    ok = row_scheme.notna().to_numpy()
+    if ok.any():
+        w[ok] = np.vstack([scheme_weights(s) for s in row_scheme[ok]])
+    for i, c in enumerate(COMPONENTS):
+        out[f"w_{c}"] = w[:, i]
+    audit = info.reset_index()[["section", "year", "semester", "course", "project", "weight_scheme",
+                                "weight_source", "weight_match_rate", "weight_scheme_count"]]
+    return out.drop(columns="_declared"), audit
+
+
+def weight_summary(audit: pd.DataFrame) -> dict:
+    return {"sections_by_source": {s: int((audit.weight_source == s).sum()) for s in WEIGHT_SOURCES},
+            "sections_with_multiple_schemes": int((audit.weight_scheme_count > 1).sum()),
+            "schemes": {str(k): int(v) for k, v in audit.weight_scheme.value_counts().items()}}
+
+
+HISTORY_STATUSES = ["HAS_HISTORY", "NEW_STUDENT", "CENSORED_HISTORY"]
+
+
+def _entry_year(cohort: pd.Series, offset: int) -> pd.Series:
+    num = cohort.astype(str).str.extract(r"^\s*[Kk]?\s*(\d{1,3})\s*$")[0]
+    return pd.to_numeric(num, errors="coerce") + offset
+
+
+def add_history_status(df: pd.DataFrame, offset: int = 1958) -> pd.DataFrame:
+    """Why a row has no prior grades: a genuine new student, or history outside the data.
+
+    Requires add_prior_features first. An unparseable cohort is treated as CENSORED_HISTORY.
+    """
+    out = df.copy()
+    out["entry_year"] = _entry_year(out["cohort"], offset)
+    first_year = out["year_start"].min()
+    no_prior = out["prior_count"].fillna(0) == 0
+    new = no_prior & (out["year_start"] == out["entry_year"])
+    out["history_status"] = np.where(~no_prior, "HAS_HISTORY",
+                                     np.where(new, "NEW_STUDENT", "CENSORED_HISTORY"))
+    out["history_truncated"] = (out["entry_year"] < first_year).fillna(False).astype(bool)
+    out["is_new_student"] = (out["history_status"] == "NEW_STUDENT").astype(float)
+    out["is_censored_history"] = (out["history_status"] == "CENSORED_HISTORY").astype(float)
+    return out
+
+
+def history_summary(df: pd.DataFrame) -> dict:
+    """Counts per history status plus a data check of the cohort -> entry-year rule.
+
+    For every cohort whose computed entry year lies inside the data range, its earliest
+    observed year must equal the entry year; mismatches are reported, never corrected.
+    """
+    first_year = df["year_start"].min()
+    known = df[df["entry_year"].notna()]
+    earliest = known.groupby("cohort").agg(entry_year=("entry_year", "first"),
+                                           first_seen=("year_start", "min"))
+    checked = earliest[earliest.entry_year >= first_year]
+    bad = checked[checked.entry_year != checked.first_seen]
+    return {
+        "status_counts": {s: int((df.history_status == s).sum()) for s in HISTORY_STATUSES},
+        "history_truncated_rows": int(df.history_truncated.sum()),
+        "unparsed_cohort_rows": int(df["entry_year"].isna().sum()),
+        "cohort_entry_check": {
+            "checked_cohorts": int(len(checked)),
+            "mismatches": [{"cohort": str(c), "entry_year": int(r.entry_year),
+                            "first_seen": int(r.first_seen)} for c, r in bad.iterrows()],
+        },
+    }
+
+
 def read_schedule(data:bytes|None) -> dict:
     if not data:
         return {"available": False, "note":"Không tải thời khóa biểu. Không ghép mã TKB với bảng điểm."}

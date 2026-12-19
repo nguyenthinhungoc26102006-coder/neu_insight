@@ -4,7 +4,7 @@
 
 ## Kiểm tra chức năng
 
-- Chạy `python -m pytest tests -q`: **4 kiểm thử đạt**.
+- Chạy `python -m pytest tests -q`: **17 kiểm thử đạt** (sau Phase 1b của SPEC_XAI).
 - Kiểm thử REST API: POST upload cả bảng điểm và thời khóa biểu, xem `/api/summary`, `/api/anomalies`, `/api/sections/{id}`, `/api/students/{id}`, tải `/api/download/*`: tất cả trả HTTP 200 khi hoàn tất.
 - Bộ giả lập: nhận diện lớp được tiêm lệch cao (`HIGH_INFLATION`), lệch thấp (`UNUSUALLY_STEEP`), và nén phân phối (`SUSPICIOUS_DISTRIBUTION`). Lớp nén phân phối không bị tự động dịch điểm.
 - Trường hợp L0186 của dữ liệu BTC có thiếu điểm quá trình: `DATA_QUALITY_REVIEW`, không tự động hiệu chỉnh.
@@ -22,3 +22,110 @@
 - Trọng số Anomaly Score, giới hạn dịch 1,5, bảng quy đổi GPA 4 và ngưỡng PROVISIONAL là **cấu hình nghiên cứu**, không phải quy chế chính thức.
 - TCI chỉ tính trên điểm thuộc các học phần quan sát, không đại diện GPA toàn trường.
 - Mặc định ứng dụng chỉ phục vụ demo cục bộ, không có phân quyền/rà soát con người để triển khai học vụ thật.
+
+## Phase 0 – Sinh viên chưa có lịch sử điểm (SPEC_XAI, đo ngày 19/12/2026)
+
+Thay đổi: Ridge điền trung vị + cột chỉ báo thiếu (thay cho điền 0); thêm đặc trưng `is_new_student`, `is_censored_history`
+cho Ridge và CatBoost; lớp có `censored_fraction > 0,5` chỉ được REVIEW_REQUIRED; bán kính conformal theo (nhóm môn × có lịch sử).
+"Trước" = mã ở commit `11ade88`. Trạng thái lịch sử của bản "trước" được gán bằng cùng quy tắc, chỉ để nhóm kết quả.
+
+**Kiểm chứng quy tắc năm vào trường = 1958 + số khóa:** dữ liệu BTC khớp ở cả 7 khóa kiểm tra được (K61→2019 … K67→2025).
+Dữ liệu demo **không khớp** (K61–K65 xuất hiện sớm nhất muộn hơn 1 năm), vì `make_demo.py` gán khóa theo năm của dòng
+chứ không theo SV; hệ thống ghi lệch này vào `summary.history.cohort_entry_check` và cảnh báo, không tự sửa.
+Demo vì vậy không có NEW_STUDENT.
+
+### Tỷ lệ dòng `prior_count == 0` theo năm (dữ liệu BTC)
+
+| Năm | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 |
+|---|---|---|---|---|---|---|---|
+| Số dòng | 2.202 | 831 | 803 | 753 | 910 | 1.121 | 1.194 |
+| Tỷ lệ | 56,6% | 16,1% | 15,0% | 14,0% | 16,9% | 18,7% | 16,6% |
+
+Theo trạng thái (toàn bộ 38.342 dòng): HAS_HISTORY 30.528; NEW_STUDENT 4.190; CENSORED_HISTORY 3.624;
+6.579 dòng thuộc khóa vào trường trước 2019 (`history_truncated`); 42 dòng không đọc được khóa.
+
+### MAE theo năm (trước → sau)
+
+| Năm | Demo – Ridge | Demo – mô hình chọn | BTC – Ridge | BTC – mô hình chọn |
+|---|---|---|---|---|
+| 2020 | 1,429 → 1,158 | 1,429 → 1,158 (Ridge) | 1,707 → 1,611 | 1,707 → 1,611 (Ridge) |
+| 2021 | 1,013 → 0,829 | 0,821 → 0,831 | 1,500 → 1,385 | 1,277 → 1,239 |
+| 2022 | 1,055 → 0,839 | 0,834 → 0,840 | 1,451 → 1,287 | 1,253 → 1,235 |
+| 2023 | 1,011 → 0,839 | 0,840 → 0,843 | 1,668 → 1,400 | 1,218 → 1,162 |
+| 2024 | 1,009 → 0,878 | 0,873 → 0,874 | 1,409 → 1,169 | 1,007 → 0,994 |
+| 2025 | – | – | 1,337 → 1,116 | 0,969 → 0,966 |
+
+Ridge giảm MAE ở mọi năm trên cả hai bộ dữ liệu. Trên demo, CatBoost (mô hình được chọn từ 2021) tăng 0,001–0,010 do có thêm
+hai đặc trưng; trên dữ liệu BTC mô hình được chọn giảm MAE ở mọi năm.
+
+### MAE và bias (điểm thực − kỳ vọng) theo trạng thái lịch sử, mô hình được chọn
+
+| Bộ dữ liệu | Trạng thái | n | MAE trước → sau | Bias trước → sau |
+|---|---|---|---|---|
+| Demo | HAS_HISTORY | 4.788 | 0,960 → 0,910 | +0,185 → +0,166 |
+| Demo | CENSORED_HISTORY | 12 | 0,772 → 0,684 | +0,438 → +0,349 |
+| BTC | HAS_HISTORY | 27.912 | 1,178 → 1,149 | −0,065 → −0,065 |
+| BTC | NEW_STUDENT | 3.685 | 1,470 → 1,368 | +0,971 → +0,849 |
+| BTC | CENSORED_HISTORY | 1.877 | 1,342 → 1,353 | −0,079 → −0,035 |
+| BTC | Không lịch sử (gộp) | 5.562 | 1,427 → 1,363 | +0,617 → +0,551 |
+
+|bias| của nhóm không có lịch sử giảm trên cả hai bộ. Tân SV vẫn được dự báo thấp hơn thực tế khoảng 0,85 điểm:
+mô hình chưa có thông tin đầu vào nào về năng lực của SV năm nhất.
+
+### Tác động lên phát hiện và hiệu chỉnh (dữ liệu BTC)
+
+- Mô hình thay đổi nên phần dư thay đổi: 30/877 lớp đổi nhãn, 28 lớp đổi trạng thái hiệu chỉnh;
+  số lớp ADJUSTMENT_PROPOSED từ 11 thành 16.
+- 1 lớp (L0090, HIGH_INFLATION, 100% SV thiếu lịch sử) bị chặn từ ADJUSTMENT_PROPOSED xuống REVIEW_REQUIRED.
+  Không lớp nào có `censored_fraction > 0,5` được ADJUSTMENT_PROPOSED.
+- Bán kính conformal 95%: có lịch sử 3,22; không lịch sử 3,41; toàn cục 3,25.
+- Demo: 5 lớp tiêm lệch vẫn nhận đúng nhãn và trạng thái như trước.
+
+## Phase 1 – SHAP cho điểm kỳ vọng (`app/explain.py`, đo ngày 19/12/2026)
+
+Mỗi năm dự báo, mô hình đã chọn được dựng lại với cùng dữ liệu huấn luyện và tham số như `modeling.py`, rồi tính SHAP
+(Ridge: SHAP tuyến tính chính xác; CatBoost: TreeSHAP của CatBoost) và cộng theo 5 nhóm `ability`, `experience`,
+`course`, `cohort`, `time`.
+
+| Kiểm tra | Demo | Dữ liệu BTC |
+|---|---|---|
+| Dự báo của mô hình dựng lại so với `expected` (sai số lớn nhất) | 0 ở cả 5 năm | 0 ở cả 6 năm |
+| \|`shap_baseline` + tổng `shap_*` − `expected`\| lớn nhất | 9·10⁻¹⁶ | 9·10⁻¹⁶ |
+| `shap_baseline` trong một năm (bỏ dòng bị cắt ở 0/10) | hằng số, độ lệch chuẩn 0 | hằng số, độ lệch chuẩn 0 |
+| Tương quan `shap_ability` với điểm TB trước đó | 0,98 | 0,93 |
+| Thời gian chạy `explain_predictions` | 27 giây | 44 giây |
+
+Gần như toàn bộ thời gian là để huấn luyện lại CatBoost; phần tính SHAP chỉ mất khoảng 0,1 giây mỗi năm.
+
+## Phase 1b – Cơ cấu trọng số theo lớp (đo ngày 19/12/2026)
+
+Trọng số chỉ lấy từ cột `Cơ cấu trọng số suy ra (CC/KTTX/Thi, %)`. Lớp để trống được điền theo thứ tự: cùng môn,
+cùng năm học, cùng kỳ, đúng 1 cơ cấu khai báo và khớp điểm (COURSE_TERM_FILLED) → lớp một đầu điểm (SINGLE_SCORE)
+→ cơ cấu đã khai báo trong cùng năm học khớp điểm (VERIFIED_MATCH, ≤ 5% dòng lệch > 0,15) → MISSING.
+
+**Số lớp theo nguồn trọng số (dữ liệu BTC, 877 lớp):** DECLARED 522 · COURSE_TERM_FILLED 7 · SINGLE_SCORE 168
+(114 lớp chỉ Thi, 54 lớp chỉ CC; gồm cả 90 lớp đồ án để trống) · VERIFIED_MATCH 129 · MISSING 51.
+Không lớp nào có hai cơ cấu. Với `weight_inference = "declared_only"`: DECLARED 522, COURSE_TERM_FILLED 7, MISSING 348.
+
+**Nhóm tham chiếu:** ở mọi lớp có cơ cấu mà không bị `peer_scheme_mixed`, 100% lớp tham chiếu cùng cơ cấu.
+11 lớp phải so với nhóm tham chiếu khác cơ cấu (`peer_scheme_mixed`). 38 lớp bị DATA_QUALITY_REVIEW vì thiếu cơ cấu.
+Không lớp đồ án hoặc lớp thiếu cơ cấu nào được ADJUSTMENT_PROPOSED.
+
+### MAE theo năm khi thêm `w_attendance`, `w_continuous`, `w_exam` vào mô hình (trước → sau)
+
+| Năm | BTC – Ridge | BTC – CatBoost | BTC – mô hình chọn |
+|---|---|---|---|
+| 2020 | 1,611 → 1,746 | 1,307 → 1,353 | 1,611 → 1,746 (Ridge) |
+| 2021 | 1,385 → 1,328 | 1,239 → 1,262 | 1,239 → 1,262 |
+| 2022 | 1,287 → 1,271 | 1,235 → 1,285 | 1,235 → 1,285 |
+| 2023 | 1,400 → 1,324 | 1,162 → 1,182 | 1,162 → 1,182 |
+| 2024 | 1,169 → 1,131 | 0,994 → 0,991 | 0,994 → 0,991 |
+| 2025 | 1,116 → 1,093 | 0,966 → 0,975 | 0,966 → 0,975 |
+
+MAE và bias theo trạng thái lịch sử (mô hình chọn): HAS_HISTORY 1,149 → 1,180 (bias −0,065 → −0,097);
+NEW_STUDENT 1,368 → 1,457 (+0,849 → +0,952); CENSORED_HISTORY 1,353 → 1,360 (−0,035 → −0,103).
+
+Trên dữ liệu BTC, thêm trọng số làm **mô hình được chọn kém đi** ở 5/6 năm (chỉ 2024 tốt hơn 0,003).
+Cách giải thích có thể: cơ cấu đổi từ 10/20/70 sang 10/40/50 theo thời gian, nên mô hình ngoài thời gian luôn gặp
+cơ cấu ít có trong dữ liệu huấn luyện; năm 2019 phần lớn là lớp một đầu điểm (0/0/100). Demo không đổi vì mọi lớp demo
+đều 10/30/60. Đẳng thức SHAP (Phase 1) vẫn đúng: sai số lớn nhất 9·10⁻¹⁶; nhóm `assessment` có |SHAP| TB 0,16 điểm.

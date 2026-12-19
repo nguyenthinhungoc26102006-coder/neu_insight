@@ -17,6 +17,21 @@ class Settings:
     max_pred_interval: float = 4.00
     min_tci_courses: int = 4
     prior_strength_beta: float = 16.0
+    # History status (Phase 0): entry year = offset + cohort number ("K61" -> 2019).
+    cohort_entry_offset: int = 1958
+    # Above this share of censored-history students a section is review-only, never adjusted.
+    max_censored_fraction_for_adjustment: float = 0.5
+    # Minimum calibration records for a group-specific conformal radius before falling back.
+    min_conformal_calibration: int = 100
+    # Weight schemes (Phase 1b): taken only from the BTC column, never freely estimated.
+    # "verified": fill a blank class from schemes BTC already used, if the grades confirm it;
+    # "declared_only": skip the single-score and same-year verification steps.
+    weight_inference: str = "verified"
+    weight_match_tolerance: float = 0.15      # |HP - sum(w*comp)| above this = row off formula
+    weight_max_mismatch_rate: float = 0.05    # accept a scheme if <= 5% rows are off formula
+    single_score_tolerance: float = 0.05      # |HP - only component| for single-score classes
+    single_score_min_match: float = 0.95
+    max_missing_weight_fraction: float = 0.5  # above this -> DATA_QUALITY_REVIEW
     # Inclusive lower bounds, in descending order; DEMONSTRATION ONLY.
     # The source data says passing starts at 4.5 but does not prescribe GPA 4 conversion.
     grade_scale: tuple = ((8.5, 4.0), (8.0, 3.5), (7.0, 3.0),

@@ -10,3 +10,5 @@ output/*
 Du_lieu.csv
 Thoi_khoa_bieu.csv
 Diem_thanh_phan_2019_2026.xlsx
+reports/*
+!reports/.gitkeep

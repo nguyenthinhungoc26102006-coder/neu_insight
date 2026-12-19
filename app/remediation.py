@@ -3,6 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 from .config import Settings
+from .engine import is_project
 
 DIRECTIONAL={"HIGH_INFLATION","UNUSUALLY_STEEP"}
 
@@ -24,7 +25,24 @@ def adjust_grades(df:pd.DataFrame,secs:pd.DataFrame,config:Settings)->tuple[pd.D
         post_sd=float(s.eb_posterior_sd) if pd.notna(s.eb_posterior_sd) else float('inf')
         # Show proposals only if directional, sufficiently evidenced, and posterior shift discernible.
         supported=(is_directional and enough and abs(shift)>0.35 and abs(shift)>1.645*post_sd)
-        if supported:
+        # Phase 0: a class whose history mostly lies outside the data is review-only.
+        # All-new-student classes are not blocked: their peers are new students too.
+        censored=float(s.get("censored_fraction",np.nan))
+        too_censored=np.isfinite(censored) and censored>config.max_censored_fraction_for_adjustment
+        # Phase 1b: project-type classes and classes without a weight scheme are review-only.
+        project=bool(is_project(pd.Series([s.get("project","")])).iloc[0])
+        no_weights=s.get("weight_source")=="MISSING"
+        if supported and too_censored:
+            approved_shift=0.0; state="REVIEW_REQUIRED"
+            note=("Hơn nửa lớp thiếu lịch sử điểm trong dữ liệu "
+                  f"(tỷ lệ {censored:.0%}): chỉ rà soát, không đề xuất dịch điểm.")
+        elif supported and project:
+            approved_shift=0.0; state="REVIEW_REQUIRED"
+            note="Đồ án/thực tập/khóa luận chấm theo từng sinh viên: chỉ rà soát, không đề xuất dịch điểm."
+        elif no_weights and (supported or is_directional or s.anomaly_label in ("SUSPICIOUS_DISTRIBUTION","DATA_QUALITY_REVIEW")):
+            approved_shift=0.0; state="REVIEW_REQUIRED"
+            note="Lớp thiếu cơ cấu trọng số: chỉ rà soát, không đề xuất dịch điểm."
+        elif supported:
             approved_shift=float(np.clip(shift,-config.max_adjustment,config.max_adjustment))
             state="ADJUSTMENT_PROPOSED"
             note="EB: dịch điểm ở cấp lớp; không thay đổi điểm học vụ chính thức. Cần người có thẩm quyền thẩm định."
@@ -56,11 +74,28 @@ def adjust_grades(df:pd.DataFrame,secs:pd.DataFrame,config:Settings)->tuple[pd.D
     global_abs=(cal.score-cal.expected).abs().to_numpy()
     global_radius=_quantile_higher(global_abs,.95)
     if not np.isfinite(global_radius):global_radius=np.nan
-    radii={}
-    for group,part in cal.groupby("group"):
-        if len(part)>=100:
-            radii[group]=_quantile_higher((part.score-part.expected).abs().to_numpy(),.95)
-    grades["pi_radius"]=grades.group.map(radii).fillna(global_radius)
+    # Radius per (course group x has_history), falling back to has_history, then global.
+    min_cal=config.min_conformal_calibration
+    hist_of=lambda d:(d.prior_count.fillna(0)>0).astype(int)
+    cal["has_history"]=hist_of(cal)
+    grades["has_history"]=hist_of(grades)
+    radii={};hist_radii={}
+    for key,part in cal.groupby(["group","has_history"]):
+        if len(part)>=min_cal:
+            radii[key]=_quantile_higher((part.score-part.expected).abs().to_numpy(),.95)
+    for key,part in cal.groupby("has_history"):
+        if len(part)>=min_cal:
+            hist_radii[key]=_quantile_higher((part.score-part.expected).abs().to_numpy(),.95)
+    radius=[];source=[]
+    for g,h in zip(grades.group,grades.has_history):
+        if (g,h) in radii:
+            radius.append(radii[(g,h)]);source.append(f"GROUP_HISTORY:{g}|{h}")
+        elif h in hist_radii:
+            radius.append(hist_radii[h]);source.append(f"HISTORY:{h}")
+        else:
+            radius.append(global_radius);source.append("GLOBAL")
+    grades["pi_radius"]=radius
+    grades["pi_group"]=source
     grades["pi_low"]=(grades.expected-grades.pi_radius).clip(0,10)
     grades["pi_high"]=(grades.expected+grades.pi_radius).clip(0,10)
     grades["individual_review"]=(grades.score.notna() & grades.expected.notna() &
@@ -75,5 +110,7 @@ def adjust_grades(df:pd.DataFrame,secs:pd.DataFrame,config:Settings)->tuple[pd.D
         "individual_review":int(grades.individual_review.sum()),
         "conformal_radius_global":round(float(global_radius),4) if np.isfinite(global_radius) else None,
         "conformal_calibration_count":int(len(cal)),
+        "conformal_radius_by_history":{str(k):round(float(v),4) for k,v in hist_radii.items()},
+        "sections_blocked_censored":int(sections.adjustment_note.str.startswith("Hơn nửa lớp thiếu lịch sử").sum()),
         "note":"Khoảng dự báo dùng OOT residual trên lớp tương đối bình thường; mức phủ 95% mang tính ước lượng, không phải bảo đảm cho từng nhóm."}
     return grades,sections,metrics

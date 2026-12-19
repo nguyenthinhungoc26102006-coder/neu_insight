@@ -15,7 +15,9 @@ except ImportError:
 
 CAT = ["course","group","faculty","cohort","ep","project"]
 NUM = ["credits","semester","year_start","prior_count","prior_mean","prior_std",
-       "prior_group_mean","prior_group_count","prior_credits"]
+       "prior_group_mean","prior_group_count","prior_credits",
+       "is_new_student","is_censored_history",
+       "w_attendance","w_continuous","w_exam"]
 
 
 def _feature_table(df:pd.DataFrame)->pd.DataFrame:
@@ -30,10 +32,23 @@ def _feature_table(df:pd.DataFrame)->pd.DataFrame:
 def _ridge():
     preprocess=ColumnTransformer([
         ("cat",OneHotEncoder(handle_unknown="ignore",min_frequency=3), CAT),
-        ("num",Pipeline([("imp",SimpleImputer(strategy="constant",fill_value=0)),
+        # Missing history is not a grade of 0: median fill plus explicit missing indicators.
+        ("num",Pipeline([("imp",SimpleImputer(strategy="median",add_indicator=True)),
                          ("std",StandardScaler())]),NUM)
     ])
     return Pipeline([("features",preprocess),("reg",Ridge(alpha=30.0,solver="lsqr"))])
+
+
+def _catboost():
+    return CatBoostRegressor(iterations=140,depth=5,learning_rate=0.075,
+        l2_leaf_reg=5,loss_function="RMSE",random_seed=2026,
+        verbose=False,thread_count=2,allow_writing_files=False)
+
+
+def _split(out:pd.DataFrame,year:int)->tuple[pd.Series,pd.Series]:
+    """Training = scored rows of years before `year`; testing = scored rows of `year`."""
+    observed=out.score.notna() & out.year_start.notna()
+    return observed & (out.year_start<year), observed & (out.year_start==year)
 
 
 def out_of_time_predictions(df:pd.DataFrame)->tuple[pd.DataFrame,dict]:
@@ -48,8 +63,7 @@ def out_of_time_predictions(df:pd.DataFrame)->tuple[pd.DataFrame,dict]:
     results=[]
     accumulated=[]
     for year in years:
-        training=observed & (out.year_start<year)
-        testing=observed & (out.year_start==year)
+        training,testing=_split(out,year)
         if training.sum()<200 or testing.sum()==0:
             results.append({"year":int(year),"train":int(training.sum()),"test":int(testing.sum()),"chosen":"NOT_AVAILABLE"})
             continue
@@ -60,9 +74,7 @@ def out_of_time_predictions(df:pd.DataFrame)->tuple[pd.DataFrame,dict]:
         pred_cat=None
         if CatBoostRegressor is not None:
             # CatBoost accepts category strings + numeric NaN. Entire holdout year is excluded.
-            model=CatBoostRegressor(iterations=140,depth=5,learning_rate=0.075,
-                l2_leaf_reg=5,loss_function="RMSE",random_seed=2026,
-                verbose=False,thread_count=2,allow_writing_files=False)
+            model=_catboost()
             model.fit(x.loc[training],out.loc[training,"score"],cat_features=CAT)
             pred_cat=np.clip(model.predict(x.loc[testing]),0,10)
             out.loc[testing,"pred_catboost"]=pred_cat
