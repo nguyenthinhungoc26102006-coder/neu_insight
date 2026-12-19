@@ -105,7 +105,7 @@ def section(section_id:str):
     if subset.empty:raise HTTPException(404,"Không tìm thấy lớp học phần")
     grades=r.grades[r.grades.section==section_id]
     cols=["student","score","expected","adjusted_score","gpa_before","gpa_after",
-          "pi_low","pi_high","individual_review","record_status","prior_count",
+          "corrected_score","pi_low","pi_high","individual_review","record_status","prior_count",
           "history_status"]
     return {"section":_records(subset)[0],"grades":_records(grades[cols].sort_values("student"))}
 
@@ -116,8 +116,8 @@ def section_explain(section_id:str):
     from .remediation import SHIFT_PARTS
     subset=_result().sections[_result().sections.section==section_id]
     if subset.empty:raise HTTPException(404,"Không tìm thấy lớp học phần")
-    cols=["section","anomaly_label","adjustment_status","applied_shift","weight_scheme","weight_source",
-          "peer_scheme_mixed"]+DECOMPOSITION_COLUMNS+[f"shift_from_{k}" for k in SHIFT_PARTS]
+    cols=["section","anomaly_label","adjustment_status","applied_shift","review_reason","data_corrections",
+          "weight_scheme","weight_source","peer_scheme_mixed"]+DECOMPOSITION_COLUMNS+[f"shift_from_{k}" for k in SHIFT_PARTS]
     return _records(subset[[c for c in cols if c in subset.columns]])[0]
 
 @app.get("/api/students")

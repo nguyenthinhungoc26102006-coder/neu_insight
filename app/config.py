@@ -34,6 +34,12 @@ class Settings:
     weight_max_mismatch_rate: float = 0.05    # accept a scheme if <= 5% rows are off formula
     single_score_tolerance: float = 0.05      # |HP - only component| for single-score classes
     single_score_min_match: float = 0.95
+    # Shift by part (Phase 3b): class_part and the grading part (Thi+KTTX+CC) must reach this
+    # size and share the sign of the EB shift; only the grading share is shifted.
+    shift_min_part: float = 0.25
+    # Data cleaning (Phase 3b): rows off the formula get corrected_score = formula, only in
+    # classes with a full BTC scheme (not SINGLE_SCORE, never project classes).
+    correction_weight_sources: tuple = ("DECLARED", "COURSE_TERM_FILLED", "VERIFIED_MATCH")
     # Guardrails (Phase 4): passing starts at 4.5 per BTC; an adjustment never crosses it.
     pass_threshold: float = 4.5
     # Inclusive lower bounds, in descending order; DEMONSTRATION ONLY.

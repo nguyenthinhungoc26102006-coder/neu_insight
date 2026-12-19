@@ -110,7 +110,7 @@ def test_cause_rules():
     assert _cause_and_action(_r(class_continuous=0.9, class_exam=0.1), "NORMAL", True, False, False, c) \
         == ("continuous", "ADJUST_ALLOWED")
     assert _cause_and_action(_r(class_attendance=1.0, class_exam=0.0, class_continuous=0.0), "NORMAL",
-                             True, False, False, c)[1] == "REVIEW_ONLY"
+                             True, False, False, c) == ("attendance", "ADJUST_ALLOWED")    # Phase 3b
     assert _cause_and_action(_r(gap=0.2), "NORMAL", True, False, False, c) == ("NONE", "NO_ADJUSTMENT")
     assert _cause_and_action(_r(ability_part=1.0, class_part=0.4), "NORMAL", True, False, False, c)[0] == "ABILITY"
     assert _cause_and_action(_r(class_part=0.2), "NORMAL", True, False, False, c)[0] == "ABILITY"

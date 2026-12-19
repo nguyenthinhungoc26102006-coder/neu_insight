@@ -36,17 +36,25 @@ def test_complete_synthetic_pipeline():
     assert sec.loc["D242051","anomaly_label"]=="SUSPICIOUS_DISTRIBUTION"
     assert sec.loc["D242051","adjustment_status"]=="REVIEW_REQUIRED"
     assert r.grades.adjusted_score.between(0,10).all()
-    assert (r.grades.loc[r.grades.section_status!="ADJUSTMENT_PROPOSED","score"]==r.grades.loc[r.grades.section_status!="ADJUSTMENT_PROPOSED","adjusted_score"]).all()
+    kept=(r.grades.section_status!="ADJUSTMENT_PROPOSED")&(r.grades.record_status!="DATA_CORRECTION_PROPOSED")
+    assert (r.grades.loc[kept,"score"]==r.grades.loc[kept,"adjusted_score"]).all()
     x=r.grades.groupby("student").tci_contribution.sum()
     s=r.students.set_index("student")
     assert np.allclose(x.loc[s.index].values,s.delta_tci.values,atol=.0002)
     assert r.summary["dataset"]["valid_grade_rows"]==5760
-    # Phase 3: the demo injects anomalies into HP only (off_formula), so none may be adjusted.
+    # Phase 3b: the demo injects anomalies into HP only (off the formula): never shifted, and
+    # the edited rows get a data correction back to the formula (about the pre-injection HP).
     proposed=r.sections[r.sections.adjustment_status=="ADJUSTMENT_PROPOSED"]
     assert r.summary["proposed_sections"]==len(proposed)
-    assert proposed.recommended_action.eq("ADJUST_ALLOWED").all()
-    assert not r.sections.loc[~r.sections.main_cause.isin(["exam","continuous"]),"adjustment_status"].eq("ADJUSTMENT_PROPOSED").any()
-    assert r.sections.loc[r.sections.main_cause=="off_formula","adjustment_status"].ne("ADJUSTMENT_PROPOSED").all()
+    assert not proposed.main_cause.isin(["ABILITY","NONE","structure","CLASS_UNSPLIT"]).any()
+    assert np.allclose(proposed[[f"shift_from_{k}" for k in ("exam","continuous","attendance")]].sum(axis=1),proposed.applied_shift)
+    for name in ["D231031","D232062"]:
+        assert sec.loc[name,"adjustment_status"]!="ADJUSTMENT_PROPOSED"
+        rows=r.grades[(r.grades.section==name)&(r.grades.score>0)]
+        fixed=rows[rows.record_status=="DATA_CORRECTION_PROPOSED"]
+        assert len(fixed)>=0.8*len(rows)
+        assert (fixed.corrected_score-fixed.score).abs().median()>1.5      # the +/-2.0 injection
+    assert r.summary["data_correction_rows"]>0 and r.summary["data_correction_sections"]>=2
     # Phase 4: adjusted classes keep distances; nobody flips between pass and fail.
     assert (proposed.max_distance_error.fillna(0)==0).all()
     adj=r.grades[r.grades.score>0]

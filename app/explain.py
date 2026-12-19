@@ -144,7 +144,7 @@ from .detection import ReferenceIndex
 COMPONENT_LABELS = {"attendance": "CC", "continuous": "KTTX", "exam": "Thi"}
 ABILITY_GROUPS = list(SHAP_GROUPS) + ["baseline"]
 CLASS_PARTS = [f"class_{k}" for k in COMPONENTS] + ["class_structure", "class_off_formula"]
-DECOMPOSITION_COLUMNS = (["explain_status", "explain_peers", "gap", "ability_part", "class_part"]
+DECOMPOSITION_COLUMNS = (["explain_status", "explain_peers", "explain_coverage", "gap", "ability_part", "class_part"]
                          + [f"ability_{g}" for g in ABILITY_GROUPS] + CLASS_PARTS
                          + ["n_formula_mismatch", "main_cause", "recommended_action", "xai_explanation"])
 _CAUSE_LABELS = {"exam": "THI", "continuous": "KTTX", "attendance": "CC",
@@ -152,9 +152,9 @@ _CAUSE_LABELS = {"exam": "THI", "continuous": "KTTX", "attendance": "CC",
 _RECOMMEND = {
     "exam": "Đề xuất: rà soát đề thi/hình thức thi và đáp án.",
     "continuous": "Đề xuất: rà soát tiêu chí chấm quá trình của giảng viên.",
-    "attendance": "Đề xuất: rà soát cách tính điểm chuyên cần; chỉ rà soát, không hiệu chỉnh.",
+    "attendance": "Đề xuất: rà soát cách tính điểm chuyên cần.",
     "off_formula": ("Đề xuất: kiểm tra cách tổng hợp điểm HP từ điểm thành phần "
-                    "(điểm HP lệch khỏi công thức trọng số); chỉ rà soát, không hiệu chỉnh."),
+                    "(điểm HP lệch khỏi công thức trọng số); phần này không dịch điểm."),
     "structure": ("Chênh lệch chủ yếu do khác cơ cấu trọng số so với lớp tham chiếu; "
                   "không phải lỗi chấm, không hiệu chỉnh."),
     "ABILITY": "Chênh lệch chủ yếu do đặc điểm sinh viên; không đề xuất hiệu chỉnh.",
@@ -315,7 +315,7 @@ def _cause_and_action(r: dict, label: str, splittable: bool, project: bool, miss
         action = "REVIEW_ONLY"
     elif cause in ("ABILITY", "NONE", "NO_REFERENCE"):
         action = "NO_ADJUSTMENT"
-    elif cause in ("exam", "continuous"):
+    elif cause in ("exam", "continuous", "attendance"):      # Phase 3b: every grading part
         action = "ADJUST_ALLOWED"
     else:
         action = "REVIEW_ONLY"
@@ -334,6 +334,7 @@ def decompose_sections(df: pd.DataFrame, sections: pd.DataFrame,
     nan = float("nan")
     tol = config.weight_match_tolerance
     scored = df[df.score.notna()]
+    n_scored = scored.groupby("section", observed=True).size()
     by_id = sections.set_index("section")
     w_cols = [f"w_{k}" for k in COMPONENTS]
     w_rows = scored[w_cols].to_numpy(dtype=float) if set(w_cols) <= set(scored.columns) else None
@@ -371,6 +372,8 @@ def decompose_sections(df: pd.DataFrame, sections: pd.DataFrame,
             r["explain_status"], r["explain_peers"] = mode, len(ref)
             model = mode == "MODEL_DECOMPOSITION"
             col = "model" if model else "raw"
+            # Share of the class's graded rows that enter the split.
+            r["explain_coverage"] = float(st[f"n_{col}"] / n_scored[sec]) if n_scored.get(sec, 0) else nan
             r["gap"] = st[f"score_{col}"] - ref[f"score_{col}"].mean()
             if not splittable:
                 if model:

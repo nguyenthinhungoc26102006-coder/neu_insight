@@ -65,6 +65,9 @@ def analyze(grade_bytes:bytes,schedule_bytes:bytes|None=None,config:Settings=SET
         "proposed_grades":eb_metrics["total_adjusted_records"],
         "threshold_exceptions":eb_metrics["threshold_exceptions"],
         "boundary_clipped":eb_metrics["boundary_clipped"],
+        "data_correction_rows":eb_metrics["data_correction_rows"],
+        "data_correction_sections":eb_metrics["data_correction_sections"],
+        "review_by_reason":eb_metrics["sections_review_by_reason"],
         "xai_causes":{str(k):int(v) for k,v in
                       sections.loc[sections.anomaly_label!="NORMAL","main_cause"].value_counts().items()},
         "students_with_tci":tci_metrics["students_with_tci"],

@@ -96,16 +96,16 @@ def _remediation_row(name, **extra):
     row = {"section": name, "anomaly_label": "HIGH_INFLATION", "delta_method": "MODEL_RESIDUAL",
            "n_prediction": 30, "peer_sections": 4, "evidence_quality": "HIGH", "eb_shift": 1.2,
            "eb_posterior_sd": 0.2, "censored_fraction": 0.0, "project": "Không",
-           "weight_source": "DECLARED", "recommended_action": "ADJUST_ALLOWED"}
+           "weight_source": "DECLARED", "main_cause": "exam", "explain_status": "MODEL_DECOMPOSITION", "class_part": 1.2, "class_exam": 1.2}
     row.update(extra)
     return row
 
 
 def test_project_and_missing_weight_are_review_only():
-    # Their decomposition is CLASS_UNSPLIT -> REVIEW_ONLY, which the cause condition blocks.
+    # Their decomposition is CLASS_UNSPLIT: never shifted (Phase 3b).
     secs = pd.DataFrame([_remediation_row("OK"),
-                         _remediation_row("PRJ", project="Có", recommended_action="REVIEW_ONLY"),
-                         _remediation_row("NOW", weight_source="MISSING", recommended_action="REVIEW_ONLY")])
+                         _remediation_row("PRJ", project="Có", main_cause="CLASS_UNSPLIT"),
+                         _remediation_row("NOW", weight_source="MISSING", main_cause="CLASS_UNSPLIT")])
     grades = pd.DataFrame({"section": np.repeat(secs.section, 20).to_numpy(), "group": "N1",
                            "score": 7.0, "expected": 6.0, "prior_count": 1})
     _, s, _ = adjust_grades(grades, secs, SETTINGS)

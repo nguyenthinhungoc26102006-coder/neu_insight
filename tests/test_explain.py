@@ -112,7 +112,22 @@ def test_injected_exam_and_continuous_are_attributed(scenario):
 def test_injected_hp_only_is_off_formula_and_never_adjusted(scenario):
     s = _row(scenario, OFF_SEC)
     assert s.main_cause == "off_formula"
-    assert s.adjustment_status != "ADJUSTMENT_PROPOSED"
+    assert s.adjustment_status != "ADJUSTMENT_PROPOSED" and s.applied_shift == 0
+    # Phase 3b: the edited rows are sent back to the formula, i.e. about the HP before the +2.0.
+    g = scenario.grades[(scenario.grades.section == OFF_SEC) & (scenario.grades.score > 0)]
+    fixed = g[g.record_status == "DATA_CORRECTION_PROPOSED"]
+    assert len(fixed) >= 0.8 * len(g)
+    assert abs((fixed.score - fixed.corrected_score).median() - 2.0) < 0.15
+
+
+@pytest.mark.slow
+def test_injected_exam_is_shifted_by_its_exam_part(scenario):
+    s = _row(scenario, EXAM_SEC)
+    assert s.adjustment_status == "ADJUSTMENT_PROPOSED"
+    grading = s.class_exam + s.class_continuous + s.class_attendance
+    expected = np.clip(s.eb_shift * grading / s.class_part, -SETTINGS.max_adjustment, SETTINGS.max_adjustment)
+    assert np.isclose(s.applied_shift, expected) and s.applied_shift > 0
+    assert s.shift_from_exam > 0.5 * s.applied_shift
 
 
 @pytest.mark.slow
@@ -137,9 +152,9 @@ def test_decomposition_identities_hold(scenario):
 def test_adjusted_classes_obey_guardrails(scenario):
     p, g = SETTINGS.pass_threshold, scenario.grades
     prop = scenario.sections[scenario.sections.adjustment_status == "ADJUSTMENT_PROPOSED"]
-    assert prop.main_cause.isin(["exam", "continuous"]).all()
+    assert not prop.main_cause.isin(["ABILITY", "NONE", "structure", "CLASS_UNSPLIT"]).any()
     assert (prop.max_distance_error == 0).all() and prop.order_preserved.all()
-    parts = ["exam", "continuous", "attendance", "structure", "off_formula"]
+    parts = ["exam", "continuous", "attendance"]
     assert np.allclose(prop[[f"shift_from_{k}" for k in parts]].sum(axis=1), prop.applied_shift)
     nz = g[g.score > 0]
     assert ((nz.score >= p) == (nz.adjusted_score >= p)).all()

@@ -40,7 +40,7 @@ def _section(name, censored, new):
     return {"section": name, "anomaly_label": "HIGH_INFLATION", "delta_method": "MODEL_RESIDUAL",
             "n_prediction": 30, "peer_sections": 4, "evidence_quality": "HIGH",
             "eb_shift": 1.2, "eb_posterior_sd": 0.2, "censored_fraction": censored,
-            "new_student_fraction": new, "recommended_action": "ADJUST_ALLOWED"}
+            "new_student_fraction": new, "main_cause": "exam", "explain_status": "MODEL_DECOMPOSITION", "class_part": 1.2, "class_exam": 1.2}
 
 
 def test_censored_history_does_not_block_adjustment():
