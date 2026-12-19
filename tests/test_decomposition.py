@@ -12,10 +12,10 @@ from app.detection import ReferenceIndex
 
 BASE = Path(__file__).resolve().parents[1]
 HP = "Điểm HP (thang 10)"
-# Demo classes are all 10/30/60. Two classes get another scheme, HP recomputed, no injection.
-# Both have gap ~0 to their peers in the original demo (no natural class effect).
-# 10/40/50 vs 10/30/60 is only ~+0.1 (KTTX - Thi ~ 1 point); 10/70/20 makes it ~+0.4.
-RESCHEMED = {"D221062": "10/40/50", "D241071": "10/70/20"}
+# Demo classes use 10/20/70 (before 2021-22 semester 2) or 10/40/50 (after). Two classes get
+# another scheme, HP recomputed, no injection. 10/20/70 vs 10/40/50 is only ~0.2 (KTTX - Thi
+# ~ 1 point); 10/80/10 makes it ~+0.4.
+RESCHEMED = {"D221062": "10/20/70", "D241071": "10/80/10"}
 
 
 def _rescheme(raw: pd.DataFrame) -> pd.DataFrame:
@@ -68,7 +68,7 @@ def test_component_models_exist_from_second_year(result):
 
 def test_injected_hp_only_is_off_formula_and_never_adjustable(result):
     _, sec = result
-    for name in ["D221031", "D231031", "D232062", "D241031"]:      # +/-2.0 added to HP only
+    for name in ["D231041", "D232062"]:      # +/-2.0 added to HP only (make_demo kind hp_direct)
         r = sec.set_index("section").loc[name]
         assert r.main_cause == "off_formula" and r.recommended_action == "REVIEW_ONLY"
         assert abs(r.class_off_formula) > 1.0 and r.n_formula_mismatch > 10
@@ -92,7 +92,7 @@ def test_other_scheme_is_structure_not_off_formula(result):
 
 def test_explanation_sentence(result):
     _, sec = result
-    r = sec.set_index("section").loc["D221031"]
+    r = sec.set_index("section").loc["D231041"]
     assert r.xai_explanation.startswith("Lớp lệch +")
     assert "do bản thân SV" in r.xai_explanation and "ngoài công thức" in r.xai_explanation
 
@@ -140,7 +140,7 @@ def test_data_identity_split(result):
     stats, index = _data_stats(rows), ReferenceIndex(sec)
     same = sec[~sec.peer_scheme_mixed.astype(bool) & (sec.explain_status == "MODEL_DECOMPOSITION")
                & sec.class_off_formula.notna()]
-    assert len(same) > 100
+    assert len(same) > 20      # the 2021-22 scheme change makes many reference groups mixed
     for _, s in same.iterrows():
         peers, _, _ = index.lookup(s)
         ref = stats.loc[[p for p in peers.section if p in stats.index]]

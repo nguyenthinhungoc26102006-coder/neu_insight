@@ -70,8 +70,9 @@ def _component_ridge():
     return Pipeline([("features", preprocess), ("reg", Ridge(alpha=30.0, solver="lsqr"))])
 
 
-def _ridge_shap(x_train, y_train, x_test, factory=_ridge):
-    model = factory().fit(x_train, y_train)
+def _ridge_shap(x_train, y_train, x_test, factory=_ridge, model=None):
+    if model is None:
+        model = factory().fit(x_train, y_train)
     pre, reg = model.named_steps["features"], model.named_steps["reg"]
     xt_test = _dense(pre.transform(x_test))
     mu = _dense(pre.transform(x_train)).mean(axis=0)
@@ -80,10 +81,11 @@ def _ridge_shap(x_train, y_train, x_test, factory=_ridge):
     return phi, variables, model.predict(x_test)
 
 
-def _catboost_shap(x_train, y_train, x_test):
+def _catboost_shap(x_train, y_train, x_test, model=None):
     from catboost import Pool
-    model = _catboost()
-    model.fit(x_train, y_train, cat_features=CAT)
+    if model is None:
+        model = _catboost()
+        model.fit(x_train, y_train, cat_features=CAT)
     values = model.get_feature_importance(Pool(x_test, cat_features=CAT), type="ShapValues")
     return values[:, :-1], list(x_test.columns), model.predict(x_test)
 
@@ -94,6 +96,7 @@ def explain_predictions(df: pd.DataFrame) -> pd.DataFrame:
     df is the output of modeling.out_of_time_predictions. A refit-vs-original check is
     stored in out.attrs["shap"] (max |refit prediction - expected| per year).
     """
+    fitted = df.attrs.get("fitted_models", {})  # reuse the models of out_of_time_predictions
     out = df.copy()
     for col in SHAP_COLUMNS:
         out[col] = np.nan
@@ -107,7 +110,9 @@ def explain_predictions(df: pd.DataFrame) -> pd.DataFrame:
         if len(names) != 1 or names[0] not in ("RIDGE", "CATBOOST"):
             raise ValueError(f"Năm {year}: không xác định được mô hình đã chọn ({list(names)})")
         explain = _catboost_shap if names[0] == "CATBOOST" else _ridge_shap
-        phi, variables, raw = explain(x.loc[training], out.loc[training, "score"], x.loc[rows])
+        kept = fitted.get(int(year))
+        reuse = kept["model"] if kept and kept["name"] == names[0] else None
+        phi, variables, raw = explain(x.loc[training], out.loc[training, "score"], x.loc[rows], model=reuse)
         expected = out.loc[rows, "expected"].to_numpy(dtype=float)
         groups = np.array([group_of(v) for v in variables])
         total = np.zeros(len(expected))

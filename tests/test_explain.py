@@ -61,7 +61,7 @@ from app.pipeline import analyze
 from app.explain import ABILITY_GROUPS, CLASS_PARTS
 
 HP = "Điểm HP (thang 10)"
-EXAM_SEC, CONT_SEC, OFF_SEC, ABLE_SEC = "D221011", "D232071", "D241021", "D232041"
+EXAM_SEC, CONT_SEC, OFF_SEC, ABLE_SEC = "D221021", "D232071", "D241021", "D232041"
 
 
 def _scenarios():
@@ -69,12 +69,13 @@ def _scenarios():
     for c in ["CC", "KTTX1", "KTTX (TB)", "Thi", HP]:
         raw[c] = pd.to_numeric(raw[c])
     sec = raw["Mã lớp học phần"]
-    hp = lambda d: (0.1 * d.CC + 0.3 * d["KTTX (TB)"] + 0.6 * d.Thi).clip(0, 10).round(1)
-    # +3.0 only in Thi (the class sits near the 10 ceiling, so clipping absorbs part of it; +1.5 and
-    # +2.0 are below the unchanged detection thresholds), HP recomputed from the 10/30/60 weights.
-    m = sec == EXAM_SEC
-    raw.loc[m, "Thi"] = (raw.loc[m, "Thi"] + 3.0).clip(0, 10)
-    raw.loc[m, HP] = hp(raw[m])
+    def hp(d):
+        # HP from the weights written in the row's own data column (CC/KTTX/Thi, %).
+        w = d["Cơ cấu trọng số suy ra (CC/KTTX/Thi, %)"].str.split("/", expand=True).astype(float) / 100
+        return (w[0] * d.CC + w[1] * d["KTTX (TB)"] + w[2] * d.Thi).clip(0, 10).round(1)
+    # EXAM_SEC: make_demo already injects +2.5 only into Thi there (HP recomputed from the class's
+    # own weights). Extra injections on top of that class were pushed to SUSPICIOUS_DISTRIBUTION by the
+    # ceiling, so this scenario uses the demo class as is.
     # +2.0 only in KTTX.
     m = sec == CONT_SEC
     raw.loc[m, ["KTTX1", "KTTX (TB)"]] = (raw.loc[m, ["KTTX1", "KTTX (TB)"]] + 2.0).clip(0, 10)

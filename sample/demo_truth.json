@@ -1,22 +1,38 @@
 {
-  "D221031": {
-    "effect": 2.0,
-    "compression": false
+  "D221021": {
+    "kind": "exam",
+    "effect": 2.5,
+    "compression": false,
+    "weight_scheme": "10/40/50"
   },
-  "D231031": {
+  "D231041": {
+    "kind": "hp_direct",
     "effect": 2.0,
-    "compression": false
+    "compression": false,
+    "weight_scheme": "10/40/50"
+  },
+  "D231071": {
+    "kind": "exam",
+    "effect": 2.5,
+    "compression": false,
+    "weight_scheme": "10/40/50"
   },
   "D232062": {
+    "kind": "hp_direct",
     "effect": -2.0,
-    "compression": false
+    "compression": false,
+    "weight_scheme": "10/40/50"
   },
   "D241031": {
-    "effect": 2.0,
-    "compression": false
+    "kind": "continuous",
+    "effect": 4.0,
+    "compression": false,
+    "weight_scheme": "10/40/50"
   },
   "D242051": {
+    "kind": "compression",
     "effect": 0.0,
-    "compression": true
+    "compression": true,
+    "weight_scheme": "10/40/50"
   }
 }

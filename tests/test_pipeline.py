@@ -31,7 +31,9 @@ def test_strict_previous_semester_no_same_term_leakage():
 def test_complete_synthetic_pipeline():
     r=analyze((BASE/"sample"/"demo_synthetic.csv").read_bytes())
     sec=r.sections.set_index("section")
-    assert sec.loc["D231031","anomaly_label"]=="HIGH_INFLATION"
+    assert sec.loc["D221021","anomaly_label"]=="HIGH_INFLATION"          # +2.5 in Thi, HP recomputed
+    assert sec.loc["D231071","anomaly_label"] in ("HIGH_INFLATION","SUSPICIOUS_DISTRIBUTION")
+    assert sec.loc["D231041","anomaly_label"]=="HIGH_INFLATION"          # +2.0 straight onto HP
     assert sec.loc["D232062","anomaly_label"]=="UNUSUALLY_STEEP"
     assert sec.loc["D242051","anomaly_label"]=="SUSPICIOUS_DISTRIBUTION"
     assert sec.loc["D242051","adjustment_status"]=="REVIEW_REQUIRED"
@@ -42,13 +44,17 @@ def test_complete_synthetic_pipeline():
     s=r.students.set_index("student")
     assert np.allclose(x.loc[s.index].values,s.delta_tci.values,atol=.0002)
     assert r.summary["dataset"]["valid_grade_rows"]==5760
-    # Phase 3b: the demo injects anomalies into HP only (off the formula): never shifted, and
-    # the edited rows are only flagged (adjusted_score stays the original) (about the pre-injection HP).
+    # Injected through Thi (2 classes): shifted by their exam part, formula intact.
+    assert sec.loc["D221021","adjustment_status"]=="ADJUSTMENT_PROPOSED"
+    assert sec.loc["D221021","main_cause"]=="exam" and sec.loc["D231071","main_cause"]=="exam"
+    assert sec.loc["D241031","main_cause"]=="continuous"                # KTTX +4.0: attributed to KTTX
+    # Phase 3b: HP-only injections (off the formula) are never shifted, and the edited rows are
+    # only flagged (adjusted_score stays the original) (about the pre-injection HP).
     proposed=r.sections[r.sections.adjustment_status=="ADJUSTMENT_PROPOSED"]
     assert r.summary["proposed_sections"]==len(proposed)
     assert not proposed.main_cause.isin(["ABILITY","NONE","structure","CLASS_UNSPLIT"]).any()
     assert np.allclose(proposed[[f"shift_from_{k}" for k in ("exam","continuous","attendance")]].sum(axis=1),proposed.applied_shift)
-    for name in ["D231031","D232062"]:
+    for name in ["D231041","D232062"]:
         assert sec.loc[name,"adjustment_status"]!="ADJUSTMENT_PROPOSED"
         rows=r.grades[(r.grades.section==name)&(r.grades.score>0)]
         fixed=rows[rows.record_status=="DATA_CORRECTION_PROPOSED"]

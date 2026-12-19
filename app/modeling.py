@@ -54,6 +54,15 @@ def _split(out:pd.DataFrame,year:int)->tuple[pd.Series,pd.Series]:
     return observed & (out.year_start<year), observed & (out.year_start==year)
 
 
+class FittedModels(dict):
+    """{year: {"name", "model"}} carried in DataFrame.attrs. pandas deep-copies attrs on every
+    DataFrame.copy(); sharing the (read-only) models instead keeps the pipeline fast."""
+    def __deepcopy__(self,memo):
+        return self
+    def __copy__(self):
+        return self
+
+
 def out_of_time_predictions(df:pd.DataFrame,config:Settings=SETTINGS)->tuple[pd.DataFrame,dict]:
     out=df.copy()
     out["pred_ridge"]=np.nan
@@ -65,6 +74,7 @@ def out_of_time_predictions(df:pd.DataFrame,config:Settings=SETTINGS)->tuple[pd.
     x=_feature_table(out)
     results=[]
     accumulated=[]
+    fitted=FittedModels()
     for year in years:
         training,testing=_split(out,year)
         if training.sum()<200 or testing.sum()==0:
@@ -94,6 +104,8 @@ def out_of_time_predictions(df:pd.DataFrame,config:Settings=SETTINGS)->tuple[pd.
                 chosen="CATBOOST" if cat_err < ridge_err*0.99 else "RIDGE"
         selected=pred_cat if chosen=="CATBOOST" and pred_cat is not None else pred_ridge
         out.loc[testing,"expected"]=selected
+        # Kept so the explanation layer (SHAP) reuses the exact model instead of refitting it.
+        fitted[int(year)]={"name":chosen,"model":model if chosen=="CATBOOST" and pred_cat is not None else ridge}
         out.loc[testing,"model_name"]=chosen
         actual=out.loc[testing,"score"].to_numpy()
         ridge_mae=float(mean_absolute_error(actual,pred_ridge))
@@ -110,4 +122,5 @@ def out_of_time_predictions(df:pd.DataFrame,config:Settings=SETTINGS)->tuple[pd.
              "selected_mae":round(float(mean_absolute_error(out.loc[valid,"score"],out.loc[valid,"expected"])),4) if valid.any() else None,
              "selected_rmse":round(float(np.sqrt(mean_squared_error(out.loc[valid,"score"],out.loc[valid,"expected"]))),4) if valid.any() else None,
              "caveat":"Dự báo năm Y chỉ dùng điểm những năm trước Y; năm đầu thiếu lịch sử được đánh dấu chưa đủ bằng chứng dự báo."}
+    out.attrs["fitted_models"]=fitted
     return out,metrics
