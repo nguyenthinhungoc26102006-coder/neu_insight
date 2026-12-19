@@ -26,6 +26,13 @@ class Settings:
     # Bias calibration (Phase 1c): per (year x history status) leave-one-class-out offset.
     bias_offset_min_rows: int = 100
     bias_offset_max: float = 3.0
+    # Section decomposition (Phase 2).
+    explain_min_gap: float = 0.25             # |gap| below this -> main_cause NONE
+    explain_ability_ratio: float = 2.0        # |ability_part| >= ratio*|class_part| -> ABILITY
+    component_min_train: int = 200           # rows needed to train a component (CC/KTTX/Thi) model
+    # Weight sources whose scheme may split class_part by component; all are BTC schemes
+    # (declared, or BTC schemes confirmed by the grades). MISSING never splits.
+    decomposition_weight_sources: tuple = ("DECLARED", "COURSE_TERM_FILLED", "SINGLE_SCORE", "VERIFIED_MATCH")
     # Weight schemes (Phase 1b): taken only from the BTC column, never freely estimated.
     # "verified": fill a blank class from schemes BTC already used, if the grades confirm it;
     # "declared_only": skip the single-score and same-year verification steps.
@@ -35,6 +42,8 @@ class Settings:
     single_score_tolerance: float = 0.05      # |HP - only component| for single-score classes
     single_score_min_match: float = 0.95
     max_missing_weight_fraction: float = 0.5  # above this -> DATA_QUALITY_REVIEW
+    # Guardrails (Phase 4): passing starts at 4.5 per BTC; an adjustment never crosses it.
+    pass_threshold: float = 4.5
     # Inclusive lower bounds, in descending order; DEMONSTRATION ONLY.
     # The source data says passing starts at 4.5 but does not prescribe GPA 4 conversion.
     grade_scale: tuple = ((8.5, 4.0), (8.0, 3.5), (7.0, 3.0),

@@ -228,3 +228,26 @@ Mọi ô n ≥ 100 có |bias| ≤ 0,07 sau hiệu chỉnh (yêu cầu ≤ 0,15).
 
 Phần lớn lớp HIGH_INFLATION trước đây bị đẩy lên vì mô hình dự báo thấp có hệ thống cho cả
 năm/nhóm SV (đặc biệt tân SV 2021–2022), không phải vì lớp lệch so với các lớp khác cùng năm.
+
+## Phase 2 – Phân rã chênh lệch cấp lớp (`app/explain.py`, đo ngày 19/12/2026)
+
+`explain(df, sections)` = SHAP (Phase 1) + mô hình thành phần + `decompose_sections`.
+Mô hình thành phần CC/KTTX/Thi: Ridge ngoài thời gian giống mô hình HP (≥ 200 dòng train), kèm
+cùng offset (năm × nhóm lịch sử) của Phase 1c để phần dư thành phần cùng mặt bằng với `class_part`.
+Trọng số tách thành phần: mọi `weight_source` trừ MISSING (config `decomposition_weight_sources`).
+Lớp đồ án/thiếu trọng số chỉ tách SV/lớp (`main_cause = CLASS_UNSPLIT`, luôn REVIEW_ONLY).
+
+**Đẳng thức cộng** (sai số lớn nhất, dữ liệu BTC / demo): `ability_part + class_part = gap`
+4e-16 / 0; `Σ ability_<nhóm> = ability_part` 4e-15 / 4e-15; `Σ class_<k> + structure + off_formula
+= class_part` 2e-16 / 6e-17.
+
+**Demo:** 4 lớp tiêm ±2,0 vào HP (giữ thành phần) → `off_formula`, REVIEW_ONLY (đúng, vì lệch nằm
+ngoài công thức trọng số). Lớp đổi cơ cấu sang 10/70/20, không tiêm lệch → `structure` (+0,38),
+off_formula −0,12. Kiểm tra thêm ngoài test: +1,5 vào Thi (tính lại HP) → `exam` (+0,63);
++2,0 vào KTTX → `continuous` (+0,43).
+
+**Dữ liệu BTC (877 lớp):** MODEL_DECOMPOSITION 715, RAW_COMPONENTS_ONLY 149, NO_REFERENCE 13.
+main_cause: NONE 336, exam 211, ABILITY 122, NO_MODEL 60, off_formula 56, continuous 41,
+CLASS_UNSPLIT 38, NO_REFERENCE 13. Trong 4 lớp HIGH_INFLATION: 3 exam, 1 off_formula.
+`main_cause` mô tả chênh lệch so với nhóm tham chiếu ở mọi lớp (kể cả NORMAL); chỉ có ý nghĩa
+hành động khi lớp bị gắn cờ (Phase 3 thêm điều kiện ADJUST_ALLOWED).
