@@ -7,6 +7,7 @@ from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Ridge
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from .config import SETTINGS, Settings
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 try:
     from catboost import CatBoostRegressor
@@ -52,7 +53,33 @@ def _split(out:pd.DataFrame,year:int)->tuple[pd.Series,pd.Series]:
     return observed & (out.year_start<year), observed & (out.year_start==year)
 
 
-def out_of_time_predictions(df:pd.DataFrame)->tuple[pd.DataFrame,dict]:
+def calibrate_bias(out:pd.DataFrame,config:Settings=SETTINGS)->pd.DataFrame:
+    """Phase 1c: shift `expected` by the mean raw residual of the same (year x history status)
+    cell, computed WITHOUT the row's own section (leave-one-class-out), so an injected section
+    cannot pull its own offset. Cells with fewer than `bias_offset_min_rows` other rows get 0.
+    Keeps the model forecast in `expected_raw`; writes `calib_offset` and the new `expected`."""
+    out=out.copy()
+    out["expected_raw"]=out["expected"]
+    status=out["history_status"] if "history_status" in out else pd.Series("ALL",index=out.index)
+    key=pd.DataFrame({"year":out.year_start,"h":status.fillna("CENSORED_HISTORY"),"section":out.section})
+    scored=out.expected_raw.notna()&out.score.notna()&out.year_start.notna()
+    r=(out.score-out.expected_raw)[scored]
+    cell=r.groupby([key.year[scored],key.h[scored]]).agg(["sum","size"])
+    sec=r.groupby([key.year[scored],key.h[scored],key.section[scored]]).agg(["sum","size"])
+    target=key[out.expected_raw.notna()]
+    c=cell.reindex(pd.MultiIndex.from_frame(target[["year","h"]])).fillna(0).to_numpy()
+    o=sec.reindex(pd.MultiIndex.from_frame(target[["year","h","section"]])).fillna(0).to_numpy()
+    n=c[:,1]-o[:,1]
+    with np.errstate(invalid="ignore",divide="ignore"):
+        off=np.where(n>=config.bias_offset_min_rows,(c[:,0]-o[:,0])/np.maximum(n,1),0.0)
+    out["calib_offset"]=np.nan
+    out.loc[target.index,"calib_offset"]=np.clip(off,-config.bias_offset_max,config.bias_offset_max)
+    out["expected"]=(out.expected_raw+out.calib_offset).clip(0,10)
+    out["residual"]=out.score-out.expected
+    return out
+
+
+def out_of_time_predictions(df:pd.DataFrame,config:Settings=SETTINGS)->tuple[pd.DataFrame,dict]:
     out=df.copy()
     out["pred_ridge"]=np.nan
     out["pred_catboost"]=np.nan
@@ -101,10 +128,12 @@ def out_of_time_predictions(df:pd.DataFrame)->tuple[pd.DataFrame,dict]:
             "chosen":chosen,"ridge_mae":round(ridge_mae,4),
             "catboost_mae":round(cat_mae,4) if cat_mae is not None else None,
             "selected_mae":round(float(mean_absolute_error(actual,selected)),4)})
+    out=calibrate_bias(out,config)
     valid=out.score.notna() & out.expected.notna()
-    out["residual"]=out.score-out.expected
+    raw_mae=float(mean_absolute_error(out.loc[valid,"score"],out.loc[valid,"expected_raw"])) if valid.any() else None
     metrics={"per_year":results,"available":int(valid.sum()),
              "total":int(out.score.notna().sum()),
+             "uncalibrated_mae":round(raw_mae,4) if raw_mae is not None else None,
              "selected_mae":round(float(mean_absolute_error(out.loc[valid,"score"],out.loc[valid,"expected"])),4) if valid.any() else None,
              "selected_rmse":round(float(np.sqrt(mean_squared_error(out.loc[valid,"score"],out.loc[valid,"expected"]))),4) if valid.any() else None,
              "caveat":"Dự báo năm Y chỉ dùng điểm những năm trước Y; năm đầu thiếu lịch sử được đánh dấu chưa đủ bằng chứng dự báo."}

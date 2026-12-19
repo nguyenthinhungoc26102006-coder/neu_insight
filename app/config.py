@@ -23,6 +23,9 @@ class Settings:
     max_censored_fraction_for_adjustment: float = 0.5
     # Minimum calibration records for a group-specific conformal radius before falling back.
     min_conformal_calibration: int = 100
+    # Bias calibration (Phase 1c): per (year x history status) leave-one-class-out offset.
+    bias_offset_min_rows: int = 100
+    bias_offset_max: float = 3.0
     # Weight schemes (Phase 1b): taken only from the BTC column, never freely estimated.
     # "verified": fill a blank class from schemes BTC already used, if the grades confirm it;
     # "declared_only": skip the single-score and same-year verification steps.

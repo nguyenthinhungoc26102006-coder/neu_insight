@@ -41,7 +41,7 @@ def analyze(grade_bytes:bytes,schedule_bytes:bytes|None=None,config:Settings=SET
     base=add_history_status(base,config.cohort_entry_offset)
     history=history_summary(base)
     report("Huấn luyện CatBoost/Ridge bằng dữ liệu các năm trước")
-    predicted,model_metrics=out_of_time_predictions(base)
+    predicted,model_metrics=out_of_time_predictions(base,config)
     report("Phát hiện bất thường bằng 4 nhóm tín hiệu")
     sections=detect_sections(predicted,config)
     report("Hiệu chỉnh có kiểm soát bằng Empirical Bayes")

@@ -5,6 +5,7 @@ features, same training rows = years before Y, same parameters), then explained:
 - Ridge: exact linear SHAP, phi = (Xt - mean(Xt_train)) * coef on the preprocessed features,
   one-hot / indicator columns summed back to their source variable;
 - CatBoost: the model's own TreeSHAP (get_feature_importance type="ShapValues").
+shap_calibration = the Phase 1c offset (year x history status), added after the model.
 shap_baseline = expected - sum(shap_*): the intercept/average prediction plus any [0,10]
 clipping, so baseline + factors always equals `expected`.
 """
@@ -23,8 +24,10 @@ SHAP_GROUPS = {
 }
 # Vietnamese labels for user-facing explanations (Phase 2).
 SHAP_GROUP_LABELS = {"ability": "Năng lực nền", "experience": "Kinh nghiệm học tập",
-                     "course": "Đặc điểm học phần", "cohort": "Khóa/khoa", "time": "Thời gian"}
-SHAP_COLUMNS = [f"shap_{g}" for g in SHAP_GROUPS] + ["shap_baseline"]
+                     "course": "Đặc điểm học phần", "cohort": "Khóa/khoa", "time": "Thời gian",
+                     "calibration": "Hiệu chỉnh theo năm và nhóm SV", "baseline": "Mức nền"}
+# `calibration` is not a model feature: it is the Phase 1c offset added to the model output.
+SHAP_COLUMNS = [f"shap_{g}" for g in SHAP_GROUPS] + ["shap_calibration", "shap_baseline"]
 _VAR_TO_GROUP = {v: g for g, vs in SHAP_GROUPS.items() for v in vs}
 assert set(CAT + NUM) <= set(_VAR_TO_GROUP), "every model feature needs a SHAP group"
 _INDICATOR = "missingindicator_"
@@ -91,14 +94,17 @@ def explain_predictions(df: pd.DataFrame) -> pd.DataFrame:
         explain = _catboost_shap if names[0] == "CATBOOST" else _ridge_shap
         phi, variables, raw = explain(x.loc[training], out.loc[training, "score"], x.loc[rows])
         expected = out.loc[rows, "expected"].to_numpy(dtype=float)
+        raw_expected = out.loc[rows, "expected_raw"].to_numpy(dtype=float) if "expected_raw" in out else expected
+        offset = out.loc[rows, "calib_offset"].fillna(0).to_numpy(dtype=float) if "calib_offset" in out else np.zeros(len(expected))
         groups = np.array([group_of(v) for v in variables])
         total = np.zeros(len(expected))
         for g in SHAP_GROUPS:
             part = phi[:, groups == g].sum(axis=1)
             out.loc[rows, f"shap_{g}"] = part
             total += part
-        out.loc[rows, "shap_baseline"] = expected - total
+        out.loc[rows, "shap_calibration"] = offset
+        out.loc[rows, "shap_baseline"] = expected - total - offset
         checks.append({"year": int(year), "model": names[0], "rows": int(rows.sum()),
-                       "max_refit_error": float(np.max(np.abs(np.clip(raw, 0, 10) - expected)))})
+                       "max_refit_error": float(np.max(np.abs(np.clip(raw, 0, 10) - raw_expected)))})
     out.attrs["shap"] = checks
     return out

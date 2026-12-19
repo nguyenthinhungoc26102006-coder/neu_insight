@@ -173,3 +173,58 @@ Chi tiết (kèm dòng ALL) ở `reports/bias_by_year.csv`, sinh bằng `scripts
 | 2024 | HAS_HISTORY | 960 | 0,87 | +0,03 |
 
 Tân SV được dự báo thấp hơn thực tế rõ nhất ở 2021 (+2,70) và 2022 (+1,38); từ 2024 bias giảm còn khoảng +0,1.
+
+## Phase 1c – Hiệu chỉnh độ lệch theo (năm × nhóm lịch sử) (đo ngày 19/12/2026)
+
+`modeling.calibrate_bias`: sau dự báo ngoài thời gian, mỗi dòng có dự báo được cộng
+`calib_offset` = trung bình phần dư (điểm thực − dự báo gốc) của các dòng cùng năm và cùng
+`history_status`, **không tính lớp của chính dòng đó** (leave-one-class-out). Ô có < 100 dòng
+(`bias_offset_min_rows`) → offset 0; |offset| ≤ 3 (`bias_offset_max`). Dự báo gốc giữ ở
+`expected_raw`; `expected = clip(expected_raw + offset, 0, 10)`. SHAP có thêm nhóm
+`shap_calibration` (= offset), đẳng thức `shap_baseline + Σ shap_* = expected` vẫn đúng.
+
+Lưu ý phương pháp: offset dùng phần dư **cùng năm** của các lớp khác, nên `expected` không còn
+hoàn toàn ngoài thời gian; một lớp không tự kéo offset của mình (kiểm tra trong
+`tests/test_calibration.py`), nhưng mặt bằng điểm chung của cả năm/nhóm SV được coi là chuẩn.
+
+### MAE và bias trước → sau (dữ liệu BTC; chi tiết ở `reports/bias_by_year.csv`)
+
+| Năm | Trạng thái | n | MAE trước | Bias trước | MAE sau | Bias sau |
+|---|---|---|---|---|---|---|
+| 2020 | CENSORED_HISTORY | 334 | 2,18 | -1,27 | 2,31 | +0,07 |
+| 2020 | HAS_HISTORY | 4.217 | 1,60 | -0,81 | 1,48 | 0,00 |
+| 2020 | NEW_STUDENT | 477 | 1,28 | +0,40 | 1,19 | 0,00 |
+| 2021 | CENSORED_HISTORY | 242 | 1,57 | +1,07 | 1,11 | 0,00 |
+| 2021 | HAS_HISTORY | 4.460 | 1,03 | +0,24 | 0,98 | 0,00 |
+| 2021 | NEW_STUDENT | 556 | 2,75 | +2,70 | 0,92 | 0,00 |
+| 2022 | CENSORED_HISTORY | 180 | 1,23 | -0,66 | 1,21 | +0,03 |
+| 2022 | HAS_HISTORY | 4.545 | 1,18 | -0,43 | 1,21 | 0,00 |
+| 2022 | NEW_STUDENT | 570 | 1,70 | +1,38 | 0,97 | 0,00 |
+| 2023 | CENSORED_HISTORY | 266 | 1,09 | +0,21 | 1,10 | +0,02 |
+| 2023 | HAS_HISTORY | 4.411 | 1,18 | +0,38 | 1,06 | 0,00 |
+| 2023 | NEW_STUDENT | 641 | 1,10 | +0,75 | 0,83 | 0,00 |
+| 2024 | CENSORED_HISTORY | 360 | 1,11 | +0,41 | 1,09 | +0,01 |
+| 2024 | HAS_HISTORY | 4.828 | 1,00 | -0,03 | 1,01 | 0,00 |
+| 2024 | NEW_STUDENT | 756 | 0,88 | +0,11 | 0,88 | 0,00 |
+| 2025 | CENSORED_HISTORY | 495 | 1,05 | +0,02 | 1,07 | +0,01 |
+| 2025 | HAS_HISTORY | 5.451 | 0,98 | +0,17 | 0,93 | 0,00 |
+| 2025 | NEW_STUDENT | 685 | 0,83 | +0,12 | 0,81 | 0,00 |
+
+Mọi ô n ≥ 100 có |bias| ≤ 0,07 sau hiệu chỉnh (yêu cầu ≤ 0,15). MAE tân SV 2021: 2,75 → 0,92;
+2022: 1,70 → 0,97. MAE toàn bộ: demo 0,909 → 0,871. Trên demo nhãn và đề xuất không đổi
+(vẫn đúng 5/5 lớp tiêm).
+
+### Tác động lên phát hiện và hiệu chỉnh (dữ liệu BTC)
+
+| Chỉ số | Trước | Sau |
+|---|---|---|
+| Lớp bị gắn cờ | 62 | 56 |
+| HIGH_INFLATION | 15 | 4 |
+| SUSPICIOUS_DISTRIBUTION | 38 | 43 |
+| UNUSUALLY_STEEP | 9 | 9 |
+| Lớp đề xuất hiệu chỉnh | 19 | 11 |
+| Điểm đề xuất hiệu chỉnh | 882 | 490 |
+| SV cần xem xét riêng (ngoài khoảng 95%) | 1.173 | 1.145 |
+
+Phần lớn lớp HIGH_INFLATION trước đây bị đẩy lên vì mô hình dự báo thấp có hệ thống cho cả
+năm/nhóm SV (đặc biệt tân SV 2021–2022), không phải vì lớp lệch so với các lớp khác cùng năm.
