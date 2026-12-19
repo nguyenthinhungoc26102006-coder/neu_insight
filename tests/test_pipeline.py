@@ -39,7 +39,17 @@ def test_complete_synthetic_pipeline():
     s=r.students.set_index("student")
     assert np.allclose(x.loc[s.index].values,s.delta_tci.values,atol=.0002)
     assert r.summary["dataset"]["valid_grade_rows"]==5760
-    assert r.summary["proposed_sections"]>=1
+    # Phase 3: the demo injects anomalies into HP only (off_formula), so none may be adjusted.
+    proposed=r.sections[r.sections.adjustment_status=="ADJUSTMENT_PROPOSED"]
+    assert r.summary["proposed_sections"]==len(proposed)
+    assert proposed.recommended_action.eq("ADJUST_ALLOWED").all()
+    assert not r.sections.loc[~r.sections.main_cause.isin(["exam","continuous"]),"adjustment_status"].eq("ADJUSTMENT_PROPOSED").any()
+    assert r.sections.loc[r.sections.main_cause=="off_formula","adjustment_status"].ne("ADJUSTMENT_PROPOSED").all()
+    # Phase 4: adjusted classes keep distances; nobody flips between pass and fail.
+    assert (proposed.max_distance_error.fillna(0)==0).all()
+    adj=r.grades[r.grades.score>0]
+    assert ((adj.score>=SETTINGS.pass_threshold)==(adj.adjusted_score>=SETTINGS.pass_threshold)).all()
+    assert {"threshold_exceptions","boundary_clipped","xai_causes"}<=set(r.summary)
     # Phase 0: a class with more than half censored history is never adjusted.
     blocked=r.sections.censored_fraction>SETTINGS.max_censored_fraction_for_adjustment
     assert not (r.sections.loc[blocked,"adjustment_status"]=="ADJUSTMENT_PROPOSED").any()

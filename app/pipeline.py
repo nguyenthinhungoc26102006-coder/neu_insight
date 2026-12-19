@@ -7,6 +7,7 @@ from .config import SETTINGS,Settings
 from .engine import read_grade_csv, clean_grades,add_prior_features,add_history_status,history_summary,add_weights,weight_summary,read_schedule
 from .modeling import out_of_time_predictions
 from .detection import detect_sections
+from .explain import explain
 from .remediation import adjust_grades
 from .tci import compute_tci
 
@@ -44,6 +45,8 @@ def analyze(grade_bytes:bytes,schedule_bytes:bytes|None=None,config:Settings=SET
     predicted,model_metrics=out_of_time_predictions(base,config)
     report("Phát hiện bất thường bằng 4 nhóm tín hiệu")
     sections=detect_sections(predicted,config)
+    report("Giải thích nguyên nhân chênh lệch (SHAP và phân rã theo thành phần)")
+    predicted,sections=explain(predicted,sections,config)
     report("Hiệu chỉnh có kiểm soát bằng Empirical Bayes")
     grades,sections,eb_metrics=adjust_grades(predicted,sections,config)
     report("Tính TCI và phân loại sinh viên")
@@ -60,6 +63,10 @@ def analyze(grade_bytes:bytes,schedule_bytes:bytes|None=None,config:Settings=SET
         "label_counts":{str(k):int(v) for k,v in sections.anomaly_label.value_counts().items()},
         "proposed_sections":eb_metrics["sections_proposed"],
         "proposed_grades":eb_metrics["total_adjusted_records"],
+        "threshold_exceptions":eb_metrics["threshold_exceptions"],
+        "boundary_clipped":eb_metrics["boundary_clipped"],
+        "xai_causes":{str(k):int(v) for k,v in
+                      sections.loc[sections.anomaly_label!="NORMAL","main_cause"].value_counts().items()},
         "students_with_tci":tci_metrics["students_with_tci"],
         "provisional_students":tci_metrics["provisional_students"],
         "changed_categories":tci_metrics["changed_categories"],

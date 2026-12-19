@@ -96,7 +96,7 @@ def _remediation_row(name, **extra):
     row = {"section": name, "anomaly_label": "HIGH_INFLATION", "delta_method": "MODEL_RESIDUAL",
            "n_prediction": 30, "peer_sections": 4, "evidence_quality": "HIGH", "eb_shift": 1.2,
            "eb_posterior_sd": 0.2, "censored_fraction": 0.0, "project": "Không",
-           "weight_source": "DECLARED"}
+           "weight_source": "DECLARED", "recommended_action": "ADJUST_ALLOWED"}
     row.update(extra)
     return row
 

@@ -6,6 +6,7 @@ from .config import Settings
 from .engine import is_project
 
 DIRECTIONAL={"HIGH_INFLATION","UNUSUALLY_STEEP"}
+SHIFT_PARTS=("exam","continuous","attendance","structure","off_formula")
 
 def _quantile_higher(a,frac):
     a=np.sort(np.asarray(a,dtype=float))
@@ -42,6 +43,13 @@ def adjust_grades(df:pd.DataFrame,secs:pd.DataFrame,config:Settings)->tuple[pd.D
         elif no_weights and (supported or is_directional or s.anomaly_label in ("SUSPICIOUS_DISTRIBUTION","DATA_QUALITY_REVIEW")):
             approved_shift=0.0; state="REVIEW_REQUIRED"
             note="Lớp thiếu cơ cấu trọng số: chỉ rà soát, không đề xuất dịch điểm."
+        elif supported and s.get("peer_scheme_mixed",False)==True:
+            approved_shift=0.0; state="REVIEW_REQUIRED"
+            note="Nhóm tham chiếu khác cơ cấu trọng số: chỉ rà soát, không đề xuất dịch điểm."
+        elif supported and s.get("recommended_action")!="ADJUST_ALLOWED":
+            # Phase 3: only a valid grading component (exam / continuous) may be adjusted.
+            approved_shift=0.0; state="REVIEW_REQUIRED"
+            note="Nguyên nhân chính không phải thành phần chấm điểm hợp lệ: chỉ rà soát"
         elif supported:
             approved_shift=float(np.clip(shift,-config.max_adjustment,config.max_adjustment))
             state="ADJUSTMENT_PROPOSED"
@@ -56,6 +64,11 @@ def adjust_grades(df:pd.DataFrame,secs:pd.DataFrame,config:Settings)->tuple[pd.D
     sections["adjustment_status"]=decisions
     sections["applied_shift"]=shifts
     sections["adjustment_note"]=explanations
+    # Phase 3: split the applied shift over the causes of class_part (sums to applied_shift).
+    for k in SHIFT_PARTS:
+        part=sections.get(f"class_{k}",pd.Series(np.nan,index=sections.index))
+        ratio=part/sections.get("class_part",pd.Series(np.nan,index=sections.index))
+        sections[f"shift_from_{k}"]=np.where(sections.applied_shift!=0,sections.applied_shift*ratio,0.0)
     lookup=sections.set_index("section")
     grades=df.copy()
     grades["section_status"]=grades.section.map(lookup.adjustment_status)
@@ -64,7 +77,18 @@ def adjust_grades(df:pd.DataFrame,secs:pd.DataFrame,config:Settings)->tuple[pd.D
     # Zero may mean absent; never silently correct it. Missing score remains missing.
     grades["adjusted_score"]=grades.score
     eligible=grades.score.notna() & (grades.score>0) & (grades.section_status=="ADJUSTMENT_PROPOSED")
-    grades.loc[eligible,"adjusted_score"]=(grades.loc[eligible,"score"]-grades.loc[eligible,"section_shift"]).clip(0,10)
+    shifted=grades.loc[eligible,"score"]-grades.loc[eligible,"section_shift"]
+    grades.loc[eligible,"adjusted_score"]=shifted.clip(0,10)
+    # Phase 4 guardrails. Zero scores in an adjusted class stay zero (never corrected).
+    grades["guardrail"]=""
+    p=config.pass_threshold
+    in_adjusted=(grades.section_status=="ADJUSTMENT_PROPOSED")&grades.score.notna()
+    grades.loc[in_adjusted&(grades.score==0),"guardrail"]="ZERO_KEPT"
+    clipped=eligible&((shifted.reindex(grades.index)<0)|(shifted.reindex(grades.index)>10))
+    grades.loc[clipped,"guardrail"]="BOUNDARY_CLIPPED"
+    crossing=eligible&(((grades.score>=p)&(grades.adjusted_score<p))|((grades.score<p)&(grades.adjusted_score>=p)))
+    grades.loc[crossing,"adjusted_score"]=grades.loc[crossing,"score"]
+    grades.loc[crossing,"guardrail"]="PASS_THRESHOLD_EXCEPTION"
     grades["grade_change"]=grades.adjusted_score-grades.score
     # Calibration uses OOT predictions only, on relatively unflagged sections.
     calib_sections=set(sections.loc[sections.anomaly_label=="NORMAL","section"])
@@ -103,9 +127,22 @@ def adjust_grades(df:pd.DataFrame,secs:pd.DataFrame,config:Settings)->tuple[pd.D
     grades.loc[grades.score==0,"individual_review"]=False
     grades["record_status"]=np.where(grades.score.isna(),"MISSING_GRADE",
         np.where(grades.score==0,"ZERO_SCORE_UNRESOLVED",
-        np.where(grades.individual_review,"REVIEW_REQUIRED",grades.section_status)))
+        np.where(crossing,"THRESHOLD_EXCEPTION",
+        np.where(grades.individual_review,"REVIEW_REQUIRED",grades.section_status))))
+    # Conservation check per adjusted class, on students outside the guardrail exceptions.
+    ok=eligible&~crossing&~clipped
+    order={};dist={};exc=(crossing.groupby(grades.section).sum())
+    for sec,part in grades[ok].groupby("section"):
+        d=part.adjusted_score-part.score
+        dist[sec]=round(float(d.max()-d.min()),9)
+        order[sec]=bool(part.score.nunique()<2 or abs(part.score.corr(part.adjusted_score,method="spearman")-1)<1e-9)
+    sections["order_preserved"]=sections.section.map(order)
+    sections["max_distance_error"]=sections.section.map(dist)
+    sections["guardrail_exceptions"]=sections.section.map(exc).fillna(0).astype(int)
     metrics={"total_adjusted_records":int(eligible.sum()),
         "sections_proposed":int((sections.adjustment_status=="ADJUSTMENT_PROPOSED").sum()),
+        "threshold_exceptions":int(crossing.sum()),
+        "boundary_clipped":int(clipped.sum()),
         "sections_for_review":int((sections.adjustment_status=="REVIEW_REQUIRED").sum()),
         "individual_review":int(grades.individual_review.sum()),
         "conformal_radius_global":round(float(global_radius),4) if np.isfinite(global_radius) else None,

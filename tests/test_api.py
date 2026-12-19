@@ -10,7 +10,7 @@ def test_ui_and_demo_analysis():
     assert client.get('/assets/styles.css').status_code==200
     response=client.post('/api/demo')
     assert response.status_code==200
-    for _ in range(300):  # up to ~60 s: CPU-bound demo pipeline takes ~20-25 s
+    for _ in range(1200):  # up to ~240 s: demo pipeline (incl. SHAP refits) takes ~1-2 min
         s=client.get('/api/job').json()
         if s['state'] in ('DONE','FAILED'):break
         time.sleep(.2)
