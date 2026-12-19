@@ -14,7 +14,7 @@ Tên cột kết quả dùng tiếng Anh; câu giải thích cho người dùng 
 Dữ liệu
 Thang 10 cho dự báo/phát hiện/hiệu chỉnh; thang 4 chỉ trong TCI.
 Cột trọng số mỗi lớp: Cơ cấu trọng số suy ra (CC/KTTX/Thi, %), dạng "10/20/70". Cơ cấu đổi theo năm (các năm đầu 10/20/70, các năm sau 10/40/50). Luôn lấy trọng số từ cột này, không tự ước lượng; chỉ so sánh các lớp cùng cơ cấu.
-Phase 0, 1, 1b, 1c, 2, 3, 4 đã xong. Tiếp theo: Phase 5 (API /api/sections/{id}/explain và tests/test_explain.py tiêm lệch theo thành phần).
+Phase 0, 1, 1b, 1c, 2, 3, 4, 5 đã xong (SPEC_XAI hoàn tất; còn kiểm tra trên dữ liệu thật bằng scripts/phase34_report.py).
 Cột trọng số là trọng số suy ra của BTC (không chính thức), trống ở 355/877 lớp; xử lý theo Phase 1b.
 Đạt học phần: HP ≥ 4,5. Điểm 0 gồm cả vắng thi/bỏ học. Chỉ là điểm lần 1.
 Đồ án/thực tập/khóa luận chấm theo từng SV, thường chỉ có Thi và HP: luôn tách riêng khi so sánh.

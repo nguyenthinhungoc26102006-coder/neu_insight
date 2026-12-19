@@ -52,3 +52,106 @@ def test_feature_names_map_to_groups():
     assert "shap_assessment" not in SHAP_COLUMNS
     with pytest.raises(ValueError):
         _source_variable("cat__unknownvar_x")
+
+
+# ---------------------------------------------------------------------------------------------
+# Phase 5: injected scenarios, one class each (year >= 2022), through the full pipeline.
+# ---------------------------------------------------------------------------------------------
+import pandas as pd
+from app.pipeline import analyze
+from app.explain import ABILITY_GROUPS, CLASS_PARTS
+
+HP = "Điểm HP (thang 10)"
+EXAM_SEC, CONT_SEC, OFF_SEC, ABLE_SEC = "D221011", "D232071", "D241021", "D232041"
+
+
+def _scenarios():
+    raw = pd.read_csv(BASE / "sample" / "demo_synthetic.csv", dtype=str, encoding="utf-8-sig")
+    for c in ["CC", "KTTX1", "KTTX (TB)", "Thi", HP]:
+        raw[c] = pd.to_numeric(raw[c])
+    sec = raw["Mã lớp học phần"]
+    hp = lambda d: (0.1 * d.CC + 0.3 * d["KTTX (TB)"] + 0.6 * d.Thi).clip(0, 10).round(1)
+    # +1.5 only in Thi, HP recomputed from the 10/30/60 weights.
+    m = sec == EXAM_SEC
+    raw.loc[m, "Thi"] = (raw.loc[m, "Thi"] + 1.5).clip(0, 10)
+    raw.loc[m, HP] = hp(raw[m])
+    # +2.0 only in KTTX.
+    m = sec == CONT_SEC
+    raw.loc[m, ["KTTX1", "KTTX (TB)"]] = (raw.loc[m, ["KTTX1", "KTTX (TB)"]] + 2.0).clip(0, 10)
+    raw.loc[m, HP] = hp(raw[m])
+    # +2.0 straight onto HP, components untouched.
+    m = sec == OFF_SEC
+    raw.loc[m, HP] = (raw.loc[m, HP] + 2.0).clip(0, 10)
+    # The class of the 30 strongest students: each contributes a row of their own (course 5, no
+    # course effect) relabelled into the target class; no score is edited.
+    target = raw[sec == ABLE_SEC].iloc[0]
+    top = raw.groupby("Mã SV")[HP].mean().nlargest(30).index
+    pool = raw[(raw["Mã môn"] == "DEMO-M005") & raw["Mã SV"].isin(top) & (sec != "D242051")]
+    rows = pool.drop_duplicates("Mã SV").copy()
+    for col in ["Năm học", "Học kỳ", "Mã môn", "Nhóm môn", "Mã lớp học phần", "Lớp mang mã EP", "Số TC"]:
+        rows[col] = target[col]
+    raw = pd.concat([raw[sec != ABLE_SEC], rows])
+    return raw.to_csv(index=False).encode("utf-8")
+
+
+@pytest.fixture(scope="module")
+def scenario():
+    return analyze(_scenarios())
+
+
+def _row(r, sec):
+    return r.sections.set_index("section").loc[sec]
+
+
+def test_injected_exam_and_continuous_are_attributed(scenario):
+    assert _row(scenario, EXAM_SEC).main_cause == "exam"
+    assert _row(scenario, CONT_SEC).main_cause == "continuous"
+
+
+def test_injected_hp_only_is_off_formula_and_never_adjusted(scenario):
+    s = _row(scenario, OFF_SEC)
+    assert s.main_cause == "off_formula"
+    assert s.adjustment_status != "ADJUSTMENT_PROPOSED"
+
+
+def test_strongest_students_class_is_ability(scenario):
+    assert _row(scenario, ABLE_SEC).main_cause in ("ABILITY", "NONE")
+
+
+def test_decomposition_identities_hold(scenario):
+    s = scenario.sections[scenario.sections.explain_status == "MODEL_DECOMPOSITION"]
+    assert len(s) > 100
+    assert np.abs(s.ability_part + s.class_part - s.gap).max() < 1e-6
+    assert np.abs(s[[f"ability_{g}" for g in ABILITY_GROUPS]].sum(axis=1) - s.ability_part).max() < 1e-6
+    split = s.dropna(subset=["class_off_formula"])
+    assert len(split) > 100
+    assert np.abs(split[CLASS_PARTS].sum(axis=1) - split.class_part).max() < 1e-6
+    v = scenario.grades[scenario.grades.expected.notna()]
+    assert np.abs(v[SHAP_COLUMNS].sum(axis=1) - v.expected).max() < 1e-6
+
+
+def test_adjusted_classes_obey_guardrails(scenario):
+    p, g = SETTINGS.pass_threshold, scenario.grades
+    prop = scenario.sections[scenario.sections.adjustment_status == "ADJUSTMENT_PROPOSED"]
+    assert prop.main_cause.isin(["exam", "continuous"]).all()
+    assert (prop.max_distance_error == 0).all() and prop.order_preserved.all()
+    parts = ["exam", "continuous", "attendance", "structure", "off_formula"]
+    assert np.allclose(prop[[f"shift_from_{k}" for k in parts]].sum(axis=1), prop.applied_shift)
+    nz = g[g.score > 0]
+    assert ((nz.score >= p) == (nz.adjusted_score >= p)).all()
+    assert (g.loc[g.score == 0, "adjusted_score"] == 0).all()
+
+
+def test_explain_endpoint(scenario):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    app.state.result = scenario
+    try:
+        r = TestClient(app).get(f"/api/sections/{EXAM_SEC}/explain")
+        assert r.status_code == 200
+        d = r.json()
+        assert d["main_cause"] == "exam" and {"gap", "ability_part", "class_exam", "shift_from_exam",
+                                               "xai_explanation", "recommended_action"} <= set(d)
+        assert TestClient(app).get("/api/sections/NOPE/explain").status_code == 404
+    finally:
+        app.state.result = None

@@ -109,6 +109,17 @@ def section(section_id:str):
           "history_status"]
     return {"section":_records(subset)[0],"grades":_records(grades[cols].sort_values("student"))}
 
+@app.get("/api/sections/{section_id}/explain")
+def section_explain(section_id:str):
+    """Phase 5: gap decomposition (student vs class), main cause, action and shift split."""
+    from .explain import DECOMPOSITION_COLUMNS
+    from .remediation import SHIFT_PARTS
+    subset=_result().sections[_result().sections.section==section_id]
+    if subset.empty:raise HTTPException(404,"Không tìm thấy lớp học phần")
+    cols=["section","anomaly_label","adjustment_status","applied_shift","weight_scheme","weight_source",
+          "peer_scheme_mixed"]+DECOMPOSITION_COLUMNS+[f"shift_from_{k}" for k in SHIFT_PARTS]
+    return _records(subset[[c for c in cols if c in subset.columns]])[0]
+
 @app.get("/api/students")
 def students(limit:int=Query(150,ge=1,le=5000),query:str="",classification:str="ALL",confidence:str="ALL"):
     d=_result().students
