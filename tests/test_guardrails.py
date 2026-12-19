@@ -49,11 +49,12 @@ def test_guardrails_threshold_boundary_zero_and_conservation():
     assert s.loc[0, "guardrail_exceptions"] == m["threshold_exceptions"] >= 1
 
 
-def test_peer_scheme_mixed_is_review_only():
-    secs = pd.DataFrame([_sec("A"), {**_sec("M"), "peer_scheme_mixed": True}])
-    g = pd.concat([_grades("A", np.linspace(5.5, 9.0, 20)), _grades("M", np.linspace(5.5, 9.0, 20))])
+def test_peer_scheme_mixed_alone_does_not_block():
+    # Phase R: the flag is explanatory only; the cause condition decides.
+    secs = pd.DataFrame([{**_sec("M"), "peer_scheme_mixed": True},
+                         {**_sec("S", "REVIEW_ONLY", "structure"), "peer_scheme_mixed": True}])
+    g = pd.concat([_grades("M", np.linspace(5.5, 9.0, 20)), _grades("S", np.linspace(5.5, 9.0, 20))])
     _, s, _ = adjust_grades(g, secs, SETTINGS)
     s = s.set_index("section")
-    assert s.loc["A", "adjustment_status"] == "ADJUSTMENT_PROPOSED"
-    assert s.loc["M", "adjustment_status"] == "REVIEW_REQUIRED" and s.loc["M", "applied_shift"] == 0
-    assert "Nhóm tham chiếu khác cơ cấu trọng số" in s.loc["M", "adjustment_note"]
+    assert s.loc["M", "adjustment_status"] == "ADJUSTMENT_PROPOSED"
+    assert s.loc["S", "adjustment_status"] == "REVIEW_REQUIRED" and s.loc["S", "applied_shift"] == 0

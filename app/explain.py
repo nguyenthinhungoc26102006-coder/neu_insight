@@ -5,7 +5,6 @@ features, same training rows = years before Y, same parameters), then explained:
 - Ridge: exact linear SHAP, phi = (Xt - mean(Xt_train)) * coef on the preprocessed features,
   one-hot / indicator columns summed back to their source variable;
 - CatBoost: the model's own TreeSHAP (get_feature_importance type="ShapValues").
-shap_calibration = the Phase 1c offset (year x history status), added after the model.
 shap_baseline = expected - sum(shap_*): the intercept/average prediction plus any [0,10]
 clipping, so baseline + factors always equals `expected`.
 """
@@ -16,8 +15,7 @@ from .modeling import CAT, NUM, _feature_table, _ridge, _catboost, _split
 
 SHAP_GROUPS = {
     "ability": ["prior_mean", "prior_std", "prior_group_mean"],
-    "experience": ["prior_count", "prior_group_count", "prior_credits", "is_new_student",
-                   "is_censored_history"],
+    "experience": ["prior_count", "prior_group_count", "prior_credits"],
     "course": ["course", "group", "credits", "ep", "project"],
     "cohort": ["cohort", "faculty"],
     "time": ["year_start", "semester"],
@@ -25,17 +23,15 @@ SHAP_GROUPS = {
 # Vietnamese labels for user-facing explanations (Phase 2).
 SHAP_GROUP_LABELS = {"ability": "Năng lực nền", "experience": "Kinh nghiệm học tập",
                      "course": "Đặc điểm học phần", "cohort": "Khóa/khoa", "time": "Thời gian",
-                     "calibration": "Hiệu chỉnh theo năm và nhóm SV", "baseline": "Mức nền"}
-# `calibration` is not a model feature: it is the Phase 1c offset added to the model output.
-SHAP_COLUMNS = [f"shap_{g}" for g in SHAP_GROUPS] + ["shap_calibration", "shap_baseline"]
+                     "baseline": "Mức nền"}
+SHAP_COLUMNS = [f"shap_{g}" for g in SHAP_GROUPS] + ["shap_baseline"]
 _VAR_TO_GROUP = {v: g for g, vs in SHAP_GROUPS.items() for v in vs}
 assert set(CAT + NUM) <= set(_VAR_TO_GROUP), "every model feature needs a SHAP group"
-_INDICATOR = "missingindicator_"
 
 
 def group_of(variable: str) -> str:
-    """SHAP group of a model variable; every missing indicator (Phase 0) joins `experience`."""
-    return "experience" if variable.startswith(_INDICATOR) else _VAR_TO_GROUP[variable]
+    """SHAP group of a model variable."""
+    return _VAR_TO_GROUP[variable]
 
 
 def _source_variable(name: str) -> str:
@@ -94,18 +90,15 @@ def explain_predictions(df: pd.DataFrame) -> pd.DataFrame:
         explain = _catboost_shap if names[0] == "CATBOOST" else _ridge_shap
         phi, variables, raw = explain(x.loc[training], out.loc[training, "score"], x.loc[rows])
         expected = out.loc[rows, "expected"].to_numpy(dtype=float)
-        raw_expected = out.loc[rows, "expected_raw"].to_numpy(dtype=float) if "expected_raw" in out else expected
-        offset = out.loc[rows, "calib_offset"].fillna(0).to_numpy(dtype=float) if "calib_offset" in out else np.zeros(len(expected))
         groups = np.array([group_of(v) for v in variables])
         total = np.zeros(len(expected))
         for g in SHAP_GROUPS:
             part = phi[:, groups == g].sum(axis=1)
             out.loc[rows, f"shap_{g}"] = part
             total += part
-        out.loc[rows, "shap_calibration"] = offset
-        out.loc[rows, "shap_baseline"] = expected - total - offset
+        out.loc[rows, "shap_baseline"] = expected - total
         checks.append({"year": int(year), "model": names[0], "rows": int(rows.sum()),
-                       "max_refit_error": float(np.max(np.abs(np.clip(raw, 0, 10) - raw_expected)))})
+                       "max_refit_error": float(np.max(np.abs(np.clip(raw, 0, 10) - expected)))})
     out.attrs["shap"] = checks
     return out
 
@@ -122,11 +115,10 @@ def explain_predictions(df: pd.DataFrame) -> pd.DataFrame:
 # ---------------------------------------------------------------------------------------------
 from .config import SETTINGS, Settings
 from .engine import COMPONENTS, is_project
-from .modeling import calibrate_bias
 from .detection import ReferenceIndex
 
 COMPONENT_LABELS = {"attendance": "CC", "continuous": "KTTX", "exam": "Thi"}
-ABILITY_GROUPS = list(SHAP_GROUPS) + ["calibration", "baseline"]
+ABILITY_GROUPS = list(SHAP_GROUPS) + ["baseline"]
 CLASS_PARTS = [f"class_{k}" for k in COMPONENTS] + ["class_structure", "class_off_formula"]
 DECOMPOSITION_COLUMNS = (["explain_status", "explain_peers", "gap", "ability_part", "class_part"]
                          + [f"ability_{g}" for g in ABILITY_GROUPS] + CLASS_PARTS
@@ -154,8 +146,7 @@ def component_predictions(df: pd.DataFrame, config: Settings = SETTINGS) -> pd.D
 
     Each component gets a Ridge model built exactly like the HP model: same features, year Y
     trained only on years < Y (rows where the component exists), at least
-    `component_min_train` training rows, then the same Phase 1c (year x history status)
-    leave-one-class-out offset, so component residuals and class_part share the same level.
+    `component_min_train` training rows (no year x status offset: Phase R).
     """
     out = df.copy()
     x = _feature_table(out)
@@ -171,10 +162,7 @@ def component_predictions(df: pd.DataFrame, config: Settings = SETTINGS) -> pd.D
                 continue
             model = _ridge().fit(x.loc[training], out.loc[training, k])
             raw[testing] = np.clip(model.predict(x.loc[testing]), 0, 10)
-        tmp = pd.DataFrame({"section": out.section, "year_start": out.year_start,
-                            "history_status": out.get("history_status"),
-                            "expected": raw, "score": out[k]})
-        out[f"exp_{k}"] = calibrate_bias(tmp, config)["expected"]
+        out[f"exp_{k}"] = raw
         out[f"resid_{k}"] = out[k] - out[f"exp_{k}"]
     return out
 
@@ -208,7 +196,7 @@ def _sentence(r: dict, s: pd.Series, project: bool) -> str:
     parts = [f"Lớp lệch {_fmt(r['gap'])} điểm so với TB nhóm tham chiếu."]
     if np.isfinite(r["ability_part"]):
         parts.append(f"Trong đó {_fmt(r['ability_part'])} do bản thân SV và {_fmt(r['class_part'])} do lớp.")
-        factors = {g: r[f"ability_{g}"] for g in list(SHAP_GROUPS) + ["calibration"]
+        factors = {g: r[f"ability_{g}"] for g in SHAP_GROUPS
                    if np.isfinite(r[f"ability_{g}"])}
         if factors:
             top = max(factors, key=lambda g: abs(factors[g]))

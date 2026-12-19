@@ -75,21 +75,21 @@ def _peer_table():
     return out.reset_index(drop=True)
 
 
-def test_reference_same_scheme_then_mixed():
+def test_reference_ignores_scheme_and_flags_mixed():
+    # Phase R: the original 4 tiers, never constrained by weight scheme; the flag is explanatory.
     t = _peer_table()
     index = ReferenceIndex(t)
     peers, level, mixed = index.lookup(t[t.section == "T"].iloc[0])
-    assert not mixed and set(peers.section) == {"P1", "P2"} and level == "CÙNG MÔN · CÙNG KỲ"
-    z = t[t.section == "Z"].iloc[0]
-    peers, level, mixed = index.lookup(z)
-    assert mixed and level.endswith("KHÁC CƠ CẤU") and "Z" not in set(peers.section)
-    # MISSING scheme: unconstrained, but only tiers 1 and 3 (never another year of the course).
+    assert level == "CÙNG MÔN · CÙNG KỲ" and set(peers.section) == {"P1", "P2", "P3", "Z", "M"}
+    assert mixed                                  # P3, Z and M do not share 10/40/50
     m = t[t.section == "M"].iloc[0]
     peers, level, mixed = index.lookup(m)
-    assert not mixed and level == "CÙNG MÔN · CÙNG KỲ" and set(peers.section) >= {"P1", "P3", "Z"}
+    assert not mixed and level == "CÙNG MÔN · CÙNG KỲ"   # no scheme -> never mixed
     lonely = t[t.section.isin(["M", "Y0", "Y1"])].copy()
     peers, level, _ = ReferenceIndex(lonely).lookup(lonely.iloc[0])
-    assert len(peers) == 0   # Y0/Y1 sit in tier 2 (other year), which MISSING may not use
+    assert set(peers.section) == {"Y0", "Y1"} and level == "CÙNG MÔN · GẦN NĂM"
+    same = t[t.section.isin(["T", "P1", "P2"])].copy()
+    assert not ReferenceIndex(same).lookup(same.iloc[0])[2]
 
 
 def _remediation_row(name, **extra):
@@ -102,8 +102,10 @@ def _remediation_row(name, **extra):
 
 
 def test_project_and_missing_weight_are_review_only():
-    secs = pd.DataFrame([_remediation_row("OK"), _remediation_row("PRJ", project="Có"),
-                         _remediation_row("NOW", weight_source="MISSING", anomaly_label="DATA_QUALITY_REVIEW")])
+    # Their decomposition is CLASS_UNSPLIT -> REVIEW_ONLY, which the cause condition blocks.
+    secs = pd.DataFrame([_remediation_row("OK"),
+                         _remediation_row("PRJ", project="Có", recommended_action="REVIEW_ONLY"),
+                         _remediation_row("NOW", weight_source="MISSING", recommended_action="REVIEW_ONLY")])
     grades = pd.DataFrame({"section": np.repeat(secs.section, 20).to_numpy(), "group": "N1",
                            "score": 7.0, "expected": 6.0, "prior_count": 1})
     _, s, _ = adjust_grades(grades, secs, SETTINGS)
@@ -112,3 +114,4 @@ def test_project_and_missing_weight_are_review_only():
     assert s.loc["PRJ", "adjustment_status"] == "REVIEW_REQUIRED"
     assert s.loc["NOW", "adjustment_status"] == "REVIEW_REQUIRED"
     assert "thiếu cơ cấu trọng số" in s.loc["NOW", "adjustment_note"]
+    assert "đồ án" in s.loc["PRJ", "adjustment_note"]

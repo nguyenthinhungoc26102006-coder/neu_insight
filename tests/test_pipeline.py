@@ -50,16 +50,13 @@ def test_complete_synthetic_pipeline():
     adj=r.grades[r.grades.score>0]
     assert ((adj.score>=SETTINGS.pass_threshold)==(adj.adjusted_score>=SETTINGS.pass_threshold)).all()
     assert {"threshold_exceptions","boundary_clipped","xai_causes"}<=set(r.summary)
-    # Phase 0: a class with more than half censored history is never adjusted.
-    blocked=r.sections.censored_fraction>SETTINGS.max_censored_fraction_for_adjustment
-    assert not (r.sections.loc[blocked,"adjustment_status"]=="ADJUSTMENT_PROPOSED").any()
     assert {"history_status","pi_group"}<=set(r.grades.columns)
-    # Phase 1b: without peer_scheme_mixed every reference class shares the weight scheme.
+    # Phase R: peer_scheme_mixed only flags reference groups that contain another scheme.
     index=ReferenceIndex(r.sections)
     for _,row in r.sections.iterrows():
         peers,_,mixed=index.lookup(row)
         assert mixed==row.peer_scheme_mixed
-        if isinstance(row.weight_scheme,str) and not mixed and len(peers):
-            assert (peers.weight_scheme==row.weight_scheme).all()
+        if isinstance(row.weight_scheme,str) and len(peers):
+            assert mixed==(peers.weight_scheme!=row.weight_scheme).any()
     assert sum(r.summary["weights"]["sections_by_source"].values())==192
     assert {"weight_scheme","weight_source","weight_match_rate"}<=set(r.sections.columns)

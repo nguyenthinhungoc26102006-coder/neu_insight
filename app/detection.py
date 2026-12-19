@@ -85,55 +85,35 @@ NO_REFERENCE="KHÔNG ĐỦ THAM CHIẾU"
 class ReferenceIndex:
     """Pre-group sections once instead of re-scanning all sections for every class.
 
-    Phase 1b: a class with a weight scheme is compared only with classes of the same scheme;
-    if no tier has >= 2 of them, the 4 tiers are searched again without the scheme constraint
-    (peer_scheme_mixed). A class with weight_source MISSING uses tiers 1 and 3 only.
+    Phase R: the 4 tiers are the original ones, never constrained by weight scheme.
+    peer_scheme_mixed is computed for the explanation layer only: the class has a scheme and
+    at least one reference class has another (or no) scheme.
     """
     def __init__(self, sections:pd.DataFrame):
         eligible=sections[sections.n_grade>=8]
-        if "weight_scheme" not in eligible:eligible=eligible.assign(weight_scheme=None)
         self.free=[{k:v for k,v in eligible.groupby(cols,sort=False)} for _,cols in TIERS]
-        schemed=eligible[eligible.weight_scheme.notna()]
-        self.same=[{k:v for k,v in schemed.groupby(cols+["weight_scheme"],sort=False)} for _,cols in TIERS]
 
-    @staticmethod
-    def _search(row,index,tiers,extra=()):
-        for i in tiers:
-            label,cols=TIERS[i]
-            part=index[i].get(tuple(row[c] for c in cols)+extra)
+    def _search(self,row):
+        for i,(label,cols) in enumerate(TIERS):
+            part=self.free[i].get(tuple(row[c] for c in cols))
             if part is None:continue
             if i==1:part=part[(part.year_start-row.year_start).abs()<=2]
             out=part[part.section!=row.section]
             if len(out)>=2:return out,label
-        return None
+        # Lightweight empty frame only when no match; diagnostics abstain.
+        return pd.DataFrame(),NO_REFERENCE
 
     def lookup(self, row:pd.Series)->tuple[pd.DataFrame,str,bool]:
         """(peers, tier label, peer_scheme_mixed)."""
+        peers,label=self._search(row)
         scheme=row.get("weight_scheme")
-        if isinstance(scheme,str):
-            found=self._search(row,self.same,range(4),(scheme,))
-            if found:return found[0],found[1],False
-            found=self._search(row,self.free,range(4))
-            if found:return found[0],found[1]+" · KHÁC CƠ CẤU",True
-        else:
-            tiers=(0,2) if row.get("weight_source")=="MISSING" else range(4)
-            found=self._search(row,self.free,tiers)
-            if found:return found[0],found[1],False
-        # Lightweight empty frame only when no match; diagnostics abstain.
-        return pd.DataFrame(),NO_REFERENCE,False
+        mixed=bool(isinstance(scheme,str) and len(peers) and "weight_scheme" in peers
+                   and (peers.weight_scheme!=scheme).any())
+        return peers,label,mixed
 
     def peers(self, row:pd.Series)->tuple[pd.DataFrame,str]:
         out,label,_=self.lookup(row)
         return out,label
-
-def _weight_problems(r,config:Settings)->list[str]:
-    """Data-quality reasons from the weight scheme (Phase 1b)."""
-    out=[]
-    if _finite(r.get("weight_scheme_count",np.nan)) and r.get("weight_scheme_count")>1:
-        out.append("Nhiều cơ cấu trọng số trong cùng lớp")
-    if _finite(r.get("missing_weight_fraction",np.nan)) and r.get("missing_weight_fraction")>config.max_missing_weight_fraction:
-        out.append("Thiếu cơ cấu trọng số")
-    return out
 
 def detect_sections(df:pd.DataFrame, config:Settings)->pd.DataFrame:
     sections=summarize_sections(df)
@@ -218,8 +198,7 @@ def detect_sections(df:pd.DataFrame, config:Settings)->pd.DataFrame:
         r["data_quality_review"]=(r["n_grade"]<r["n_total"]*.5 or
             (r["exam_missing"]>.90 and r["continuous_missing"]>.90) or
             (r["continuous_missing"]>.90 and _finite(r["exam_mean"]) and _finite(r["mean"])
-             and abs(r["mean"]-r["exam_mean"])>1.5) or
-            _weight_problems(r,config)!=[])
+             and abs(r["mean"]-r["exam_mean"])>1.5))
         output.append(r)
     out=pd.DataFrame(output)
     out["q_approx"]=np.nan
@@ -252,7 +231,6 @@ def detect_sections(df:pd.DataFrame, config:Settings)->pd.DataFrame:
         if _finite(r.signal_assessment) and r.signal_assessment>.45:notes.append("KTTX–Thi lệch đáng kể so với nhóm")
         if _finite(r.signal_distribution) and r.signal_distribution>.45:notes.append("Phân phối điểm/tương quan khác nhóm")
         if r.evidence_quality=="LOW":notes.append("Bằng chứng còn hạn chế")
-        notes+=_weight_problems(r,config)
         reasons.append("; ".join(notes))
     out["anomaly_label"]=labels
     out["explanation"]=reasons

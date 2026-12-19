@@ -17,15 +17,8 @@ class Settings:
     max_pred_interval: float = 4.00
     min_tci_courses: int = 4
     prior_strength_beta: float = 16.0
-    # History status (Phase 0): entry year = offset + cohort number ("K61" -> 2019).
+    # History status (information only since Phase R): entry year = offset + cohort number.
     cohort_entry_offset: int = 1958
-    # Above this share of censored-history students a section is review-only, never adjusted.
-    max_censored_fraction_for_adjustment: float = 0.5
-    # Minimum calibration records for a group-specific conformal radius before falling back.
-    min_conformal_calibration: int = 100
-    # Bias calibration (Phase 1c): per (year x history status) leave-one-class-out offset.
-    bias_offset_min_rows: int = 100
-    bias_offset_max: float = 3.0
     # Section decomposition (Phase 2).
     explain_min_gap: float = 0.25             # |gap| below this -> main_cause NONE
     explain_ability_ratio: float = 2.0        # |ability_part| >= ratio*|class_part| -> ABILITY
@@ -41,7 +34,6 @@ class Settings:
     weight_max_mismatch_rate: float = 0.05    # accept a scheme if <= 5% rows are off formula
     single_score_tolerance: float = 0.05      # |HP - only component| for single-score classes
     single_score_min_match: float = 0.95
-    max_missing_weight_fraction: float = 0.5  # above this -> DATA_QUALITY_REVIEW
     # Guardrails (Phase 4): passing starts at 4.5 per BTC; an adjustment never crosses it.
     pass_threshold: float = 4.5
     # Inclusive lower bounds, in descending order; DEMONSTRATION ONLY.

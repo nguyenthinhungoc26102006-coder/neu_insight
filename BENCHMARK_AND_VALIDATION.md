@@ -251,3 +251,25 @@ main_cause: NONE 336, exam 211, ABILITY 122, NO_MODEL 60, off_formula 56, contin
 CLASS_UNSPLIT 38, NO_REFERENCE 13. Trong 4 lớp HIGH_INFLATION: 3 exam, 1 off_formula.
 `main_cause` mô tả chênh lệch so với nhóm tham chiếu ở mọi lớp (kể cả NORMAL); chỉ có ý nghĩa
 hành động khi lớp bị gắn cờ (Phase 3 thêm điều kiện ADJUST_ALLOWED).
+
+## Thử nghiệm không đưa vào hệ thống chính (Phase R, 19/12/2026)
+
+Quyết định của nhóm: phần phát hiện (dự báo, nhóm tham chiếu, δ, Z, q, tín hiệu, nhãn, EB) giữ **giống hệt** bản gốc
+(commit `11ade88`); dự án chỉ thêm lớp giải thích. Các thử nghiệm dưới đây đã đo nhưng **đã hoàn tác** khỏi hệ thống;
+số liệu chi tiết ở các mục Phase 0, 1b, 1c phía trên, giữ làm bằng chứng cho phần hạn chế và hướng phát triển.
+
+| Thử nghiệm | Kết quả đo (dữ liệu BTC) | Lý do không dùng |
+|---|---|---|
+| Phase 0: Ridge điền trung vị + chỉ báo thiếu, đặc trưng tân SV/thiếu lịch sử, chặn lớp `censored_fraction > 0,5`, conformal theo nhóm lịch sử | MAE mô hình chọn giảm ở mọi năm (2020: 1,707 → 1,611; 2023: 1,218 → 1,162); 30/877 lớp đổi nhãn; đề xuất 11 → 16 | Làm đổi kết quả phát hiện so với báo cáo |
+| Phase 1c: offset năm × nhóm lịch sử (leave-one-class-out) | Bias tân SV 2021: +2,70 → 0,00; MAE tân SV 2021: 2,75 → 0,92; HIGH_INFLATION 15 → 4; đề xuất 19 → 11 | Đổi nhãn; offset cùng năm làm mất khả năng phát hiện lạm phát chung của cả năm |
+| Phase 1b: thêm `w_*` vào đặc trưng mô hình | MAE mô hình chọn xấu đi ở 5/6 năm (2020: 1,611 → 1,746; 2022: 1,235 → 1,285) | Kém hơn; cơ cấu đổi theo thời gian |
+| Phase 1b: nhóm tham chiếu cùng cơ cấu, lớp MISSING chỉ tầng 1 và 3, DATA_QUALITY_REVIEW do thiếu cơ cấu | Cùng các thay đổi trên: HEAD trước Phase R có 58 lớp DATA_QUALITY_REVIEW (gốc 22) | Đổi nhóm tham chiếu và nhãn |
+
+**Giữ lại (chỉ phục vụ giải thích):** suy cơ cấu trọng số, cờ `peer_scheme_mixed` (nay chỉ là cờ: nhóm tham chiếu có lớp
+khác cơ cấu), phân rã Phase 2, điều kiện nguyên nhân Phase 3, rào an toàn Phase 4. `history_status` vẫn được tính để thông tin.
+
+**Kiểm tra sau hoàn tác (dữ liệu BTC, so với `11ade88` bằng `git worktree`):** nhãn 877/877 lớp trùng; δ, Z, q, A, λ,
+mức dịch EB và độ lệch chuẩn hậu nghiệm trùng tuyệt đối (sai khác lớn nhất 0). ADJUSTMENT_PROPOSED: gốc 11 → nay 9;
+2 lớp bị chặn đều do điều kiện nguyên nhân (main_cause = off_formula); không lớp mới nào được đề xuất; 875 lớp còn lại giữ
+nguyên trạng thái. 8 SV giữ điểm gốc do THRESHOLD_EXCEPTION, 46 điểm BOUNDARY_CLIPPED; max_distance_error = 0.
+Thời gian pipeline: 124 s (gốc 87 s; phần thêm là SHAP và mô hình thành phần).

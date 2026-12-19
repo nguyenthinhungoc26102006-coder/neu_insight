@@ -43,19 +43,14 @@ def _section(name, censored, new):
             "new_student_fraction": new, "recommended_action": "ADJUST_ALLOWED"}
 
 
-def test_censored_class_is_review_only_but_new_class_is_not():
+def test_censored_history_does_not_block_adjustment():
+    # Phase R: history status is information only; detection/remediation are the original ones.
     rng = np.random.default_rng(0)
-    secs = pd.DataFrame([_section("CENS", .8, 0.), _section("NEW", 0., 1.), _section("EDGE", .5, 0.)])
-    grades = pd.DataFrame({"section": np.repeat(secs.section, 40).to_numpy(), "group": "N1",
-                           "score": rng.uniform(3, 9, 120).round(1), "expected": 6.0,
+    secs = pd.DataFrame([_section("CENS", .8, 0.), _section("NEW", 0., 1.)])
+    grades = pd.DataFrame({"section": np.repeat(secs.section, 60).to_numpy(), "group": "N1",
+                           "score": rng.uniform(5, 9, 120).round(1), "expected": 6.0,
                            "prior_count": np.tile([0, 2], 60)})
     g, s, m = adjust_grades(grades, secs, SETTINGS)
-    s = s.set_index("section")
-    assert s.loc["CENS", "adjustment_status"] == "REVIEW_REQUIRED"
-    assert s.loc["CENS", "adjustment_note"].startswith("Hơn nửa lớp thiếu lịch sử điểm trong dữ liệu")
-    assert s.loc["NEW", "adjustment_status"] == "ADJUSTMENT_PROPOSED"
-    assert s.loc["EDGE", "adjustment_status"] == "ADJUSTMENT_PROPOSED"   # rule is strictly > 0.5
-    assert m["sections_blocked_censored"] == 1
-    assert (g.loc[g.section == "CENS", "adjusted_score"] == g.loc[g.section == "CENS", "score"]).all()
-    # Too few calibration rows per (group x history) cell -> falls back to the global radius.
-    assert set(g.pi_group) == {"GLOBAL"}
+    assert (s.adjustment_status == "ADJUSTMENT_PROPOSED").all()
+    # Original conformal radius: per course group (>= 100 rows), else global.
+    assert set(g.pi_group) == {"GROUP:N1"}
