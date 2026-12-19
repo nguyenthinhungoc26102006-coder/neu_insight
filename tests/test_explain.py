@@ -70,9 +70,10 @@ def _scenarios():
         raw[c] = pd.to_numeric(raw[c])
     sec = raw["Mã lớp học phần"]
     hp = lambda d: (0.1 * d.CC + 0.3 * d["KTTX (TB)"] + 0.6 * d.Thi).clip(0, 10).round(1)
-    # +1.5 only in Thi, HP recomputed from the 10/30/60 weights.
+    # +3.0 only in Thi (the class sits near the 10 ceiling, so clipping absorbs part of it; +1.5 and
+    # +2.0 are below the unchanged detection thresholds), HP recomputed from the 10/30/60 weights.
     m = sec == EXAM_SEC
-    raw.loc[m, "Thi"] = (raw.loc[m, "Thi"] + 1.5).clip(0, 10)
+    raw.loc[m, "Thi"] = (raw.loc[m, "Thi"] + 3.0).clip(0, 10)
     raw.loc[m, HP] = hp(raw[m])
     # +2.0 only in KTTX.
     m = sec == CONT_SEC
