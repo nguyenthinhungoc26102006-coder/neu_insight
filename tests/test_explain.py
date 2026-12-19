@@ -113,11 +113,13 @@ def test_injected_hp_only_is_off_formula_and_never_adjusted(scenario):
     s = _row(scenario, OFF_SEC)
     assert s.main_cause == "off_formula"
     assert s.adjustment_status != "ADJUSTMENT_PROPOSED" and s.applied_shift == 0
-    # Phase 3b: the edited rows are sent back to the formula, i.e. about the HP before the +2.0.
+    # Phase 3b: the edited rows are flagged with the formula score (about the HP before the +2.0)
+    # for reference only; adjusted_score keeps the original.
     g = scenario.grades[(scenario.grades.section == OFF_SEC) & (scenario.grades.score > 0)]
     fixed = g[g.record_status == "DATA_CORRECTION_PROPOSED"]
     assert len(fixed) >= 0.8 * len(g)
     assert abs((fixed.score - fixed.corrected_score).median() - 2.0) < 0.15
+    assert (fixed.adjusted_score == fixed.score).all()
 
 
 @pytest.mark.slow

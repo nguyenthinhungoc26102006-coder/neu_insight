@@ -2,8 +2,8 @@
 
 SPEC_XAI Phase 3b: a statistically supported class is shifted only by the share of its class
 part that comes from the grading components (Thi, KTTX, CC); the off-formula and structure
-parts are never shifted. Independently, a row whose HP does not match the class formula gets a
-DATA_CORRECTION_PROPOSED (corrected_score = formula). Phase 4 guardrails act on the final score.
+parts are never shifted. Independently, a row whose HP does not match the class formula is flagged
+DATA_CORRECTION_PROPOSED (corrected_score = formula, reference only; never applied). Phase 4 guardrails act on the final score.
 """
 from __future__ import annotations
 import numpy as np
@@ -80,7 +80,7 @@ def _split_shift(s:pd.Series,shift:float,config:Settings)->tuple[float,dict,str,
     return applied,split,note,None
 
 def data_corrections(df:pd.DataFrame,config:Settings)->pd.Series:
-    """corrected_score for rows whose HP is off the class formula (Phase 3b, item 2); else NaN.
+    """Reference-only corrected_score for rows whose HP is off the class formula (Phase 3b, item 2); else NaN.
 
     Only classes with a full BTC scheme (config.correction_weight_sources), never project classes;
     every weighted component must be present (a blank is never guessed) and HP must be > 0.
@@ -140,15 +140,18 @@ def adjust_grades(df:pd.DataFrame,secs:pd.DataFrame,config:Settings)->tuple[pd.D
     grades["section_status"]=grades.section.map(lookup.adjustment_status)
     grades["section_shift"]=grades.section.map(lookup.applied_shift).fillna(0.0)
     grades["raw_score"]=grades.score
-    # Phase 3b data cleaning first, then the class shift on top of it.
+    # Phase 3b data check: a reconciliation FLAG only. corrected_score is kept for reference;
+    # adjusted_score never uses it (HP may include bonus points / re-grading).
     grades["corrected_score"]=data_corrections(grades,config)
     corrected=grades.corrected_score.notna()
-    grades["correction_reason"]=np.where(corrected,"Điểm HP không khớp công thức CC/KTTX/Thi","")
-    base=grades.corrected_score.where(corrected,grades.score)
+    diff=(grades.score-grades.corrected_score).abs()
+    grades["correction_reason"]=np.where(corrected,
+        "Điểm HP không khớp công thức CC/KTTX/Thi (lệch "+diff.round(2).astype(str).str.replace(".",",",regex=False)
+        +" điểm) – cần đối chiếu, có thể do điểm cộng/phúc khảo","")
     # Zero may mean absent; never silently correct it. Missing score remains missing.
-    grades["adjusted_score"]=base
+    grades["adjusted_score"]=grades.score
     eligible=grades.score.notna() & (grades.score>0) & (grades.section_status=="ADJUSTMENT_PROPOSED")
-    shifted=base[eligible]-grades.loc[eligible,"section_shift"]
+    shifted=grades.loc[eligible,"score"]-grades.loc[eligible,"section_shift"]
     grades.loc[eligible,"adjusted_score"]=shifted.clip(0,10)
     # Phase 4 guardrails on the final score. Zero scores in an adjusted class stay zero.
     grades["guardrail"]=""
@@ -157,8 +160,7 @@ def adjust_grades(df:pd.DataFrame,secs:pd.DataFrame,config:Settings)->tuple[pd.D
     grades.loc[in_adjusted&(grades.score==0),"guardrail"]="ZERO_KEPT"
     clipped=eligible&((shifted.reindex(grades.index)<0)|(shifted.reindex(grades.index)>10))
     grades.loc[clipped,"guardrail"]="BOUNDARY_CLIPPED"
-    changed=eligible|corrected
-    crossing=changed&(((grades.score>=p)&(grades.adjusted_score<p))|((grades.score<p)&(grades.adjusted_score>=p)))
+    crossing=eligible&(((grades.score>=p)&(grades.adjusted_score<p))|((grades.score<p)&(grades.adjusted_score>=p)))
     grades.loc[crossing,"adjusted_score"]=grades.loc[crossing,"score"]
     grades.loc[crossing,"guardrail"]="PASS_THRESHOLD_EXCEPTION"
     grades["grade_change"]=grades.adjusted_score-grades.score
@@ -186,10 +188,9 @@ def adjust_grades(df:pd.DataFrame,secs:pd.DataFrame,config:Settings)->tuple[pd.D
         np.where(crossing,"THRESHOLD_EXCEPTION",
         np.where(corrected,"DATA_CORRECTION_PROPOSED",
         np.where(grades.individual_review,"REVIEW_REQUIRED",grades.section_status)))))
-    # Conservation check per adjusted class, on the shifted part only: rows outside the
-    # guardrail exceptions and not data-corrected.
-    ok=eligible&~crossing&~clipped&~corrected
-    order={};dist={};exc=(crossing&eligible).groupby(grades.section).sum()
+    # Conservation check per adjusted class, on rows outside the guardrail exceptions.
+    ok=eligible&~crossing&~clipped
+    order={};dist={};exc=crossing.groupby(grades.section).sum()
     for sec,part in grades[ok].groupby("section"):
         d=part.adjusted_score-part.score
         dist[sec]=round(float(d.max()-d.min()),9)
@@ -197,7 +198,7 @@ def adjust_grades(df:pd.DataFrame,secs:pd.DataFrame,config:Settings)->tuple[pd.D
     sections["order_preserved"]=sections.section.map(order)
     sections["max_distance_error"]=sections.section.map(dist)
     sections["guardrail_exceptions"]=sections.section.map(exc).fillna(0).astype(int)
-    kept=corrected&~crossing
+    kept=corrected
     sections["data_corrections"]=sections.section.map(kept.groupby(grades.section).sum()).fillna(0).astype(int)
     review=sections[sections.review_reason!=""]
     metrics={"total_adjusted_records":int(eligible.sum()),
@@ -206,8 +207,8 @@ def adjust_grades(df:pd.DataFrame,secs:pd.DataFrame,config:Settings)->tuple[pd.D
         "boundary_clipped":int(clipped.sum()),
         "sections_for_review":int((sections.adjustment_status=="REVIEW_REQUIRED").sum()),
         "sections_review_by_reason":{str(k):int(v) for k,v in review.review_reason.value_counts().items()},
-        "data_correction_rows":int(kept.sum()),
-        "data_correction_sections":int((sections.data_corrections>0).sum()),
+        "data_flag_rows":int(kept.sum()),
+        "data_flag_sections":int((sections.data_corrections>0).sum()),
         "individual_review":int(grades.individual_review.sum()),
         "conformal_radius_global":round(float(global_radius),4) if np.isfinite(global_radius) else None,
         "conformal_calibration_count":int(len(cal)),

@@ -1,4 +1,4 @@
-"""Phase 3b (shift by part, data cleaning) and Phase 4 (guardrails) on hand-made rows."""
+"""Phase 3b (shift by part, data-check flag) and Phase 4 (guardrails) on hand-made rows."""
 import numpy as np
 import pandas as pd
 from app.config import SETTINGS
@@ -102,7 +102,7 @@ def _component_rows(sec, source="DECLARED", project="Không"):
     return d
 
 
-def test_data_correction_restores_the_formula():
+def test_data_flag_gives_the_formula_score_for_reference():
     d = _component_rows("C")
     truth = d.score.copy()
     d.loc[[5, 6, 7], "score"] += 1.0              # HP edited, components kept
@@ -117,7 +117,7 @@ def test_data_correction_restores_the_formula():
         assert data_corrections(e, SETTINGS).isna().all()
 
 
-def test_correction_then_shift_and_summary_counts():
+def test_flag_never_changes_adjusted_score_and_counts_separately():
     d = _component_rows("A")
     truth = d.score.copy()
     d.loc[[6, 7], "score"] += 1.0
@@ -128,8 +128,9 @@ def test_correction_then_shift_and_summary_counts():
     shift = s.set_index("section").loc["A", "applied_shift"]
     assert np.isclose(shift, 0.5)
     assert (a.loc[[6, 7], "record_status"] == "DATA_CORRECTION_PROPOSED").all()
-    assert np.allclose(a.loc[[6, 7], "adjusted_score"], truth[[6, 7]] - shift)   # cleaned, then shifted
-    assert np.allclose(a.loc[:5, "adjusted_score"], a.loc[:5, "score"] - shift)
+    assert np.allclose(a.loc[[6, 7], "corrected_score"], truth[[6, 7]])           # reference only
+    assert np.allclose(a.adjusted_score, a.score - shift)                         # only the class shift
+    assert "lệch 1,0 điểm" in a.loc[6, "correction_reason"] and "phúc khảo" in a.loc[6, "correction_reason"]
     assert s.set_index("section").loc["A", "max_distance_error"] == 0
-    assert m["data_correction_rows"] == 2 and m["data_correction_sections"] == 1
+    assert m["data_flag_rows"] == 2 and m["data_flag_sections"] == 1
     assert (g.loc[g.section == "B", "adjusted_score"] == g.loc[g.section == "B", "score"]).all()

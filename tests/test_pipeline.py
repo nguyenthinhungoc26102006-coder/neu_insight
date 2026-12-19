@@ -36,14 +36,14 @@ def test_complete_synthetic_pipeline():
     assert sec.loc["D242051","anomaly_label"]=="SUSPICIOUS_DISTRIBUTION"
     assert sec.loc["D242051","adjustment_status"]=="REVIEW_REQUIRED"
     assert r.grades.adjusted_score.between(0,10).all()
-    kept=(r.grades.section_status!="ADJUSTMENT_PROPOSED")&(r.grades.record_status!="DATA_CORRECTION_PROPOSED")
+    kept=r.grades.section_status!="ADJUSTMENT_PROPOSED"
     assert (r.grades.loc[kept,"score"]==r.grades.loc[kept,"adjusted_score"]).all()
     x=r.grades.groupby("student").tci_contribution.sum()
     s=r.students.set_index("student")
     assert np.allclose(x.loc[s.index].values,s.delta_tci.values,atol=.0002)
     assert r.summary["dataset"]["valid_grade_rows"]==5760
     # Phase 3b: the demo injects anomalies into HP only (off the formula): never shifted, and
-    # the edited rows get a data correction back to the formula (about the pre-injection HP).
+    # the edited rows are only flagged (adjusted_score stays the original) (about the pre-injection HP).
     proposed=r.sections[r.sections.adjustment_status=="ADJUSTMENT_PROPOSED"]
     assert r.summary["proposed_sections"]==len(proposed)
     assert not proposed.main_cause.isin(["ABILITY","NONE","structure","CLASS_UNSPLIT"]).any()
@@ -54,7 +54,8 @@ def test_complete_synthetic_pipeline():
         fixed=rows[rows.record_status=="DATA_CORRECTION_PROPOSED"]
         assert len(fixed)>=0.8*len(rows)
         assert (fixed.corrected_score-fixed.score).abs().median()>1.5      # the +/-2.0 injection
-    assert r.summary["data_correction_rows"]>0 and r.summary["data_correction_sections"]>=2
+        assert (fixed.adjusted_score==fixed.score).all()
+    assert r.summary["data_flag_rows"]>0 and r.summary["data_flag_sections"]>=2
     # Phase 4: adjusted classes keep distances; nobody flips between pass and fail.
     assert (proposed.max_distance_error.fillna(0)==0).all()
     adj=r.grades[r.grades.score>0]
