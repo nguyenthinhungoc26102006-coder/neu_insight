@@ -4,7 +4,7 @@
 
 ## Kiểm tra chức năng
 
-- Chạy `python -m pytest tests -q`: **17 kiểm thử đạt** (sau Phase 1b của SPEC_XAI).
+- Chạy `python -m pytest tests -q`: **17 kiểm thử đạt** (sau Phase 1b của SPEC_XAI; pytest ghi vào thư mục tạm).
 - Kiểm thử REST API: POST upload cả bảng điểm và thời khóa biểu, xem `/api/summary`, `/api/anomalies`, `/api/sections/{id}`, `/api/students/{id}`, tải `/api/download/*`: tất cả trả HTTP 200 khi hoàn tất.
 - Bộ giả lập: nhận diện lớp được tiêm lệch cao (`HIGH_INFLATION`), lệch thấp (`UNUSUALLY_STEEP`), và nén phân phối (`SUSPICIOUS_DISTRIBUTION`). Lớp nén phân phối không bị tự động dịch điểm.
 - Trường hợp L0186 của dữ liệu BTC có thiếu điểm quá trình: `DATA_QUALITY_REVIEW`, không tự động hiệu chỉnh.
@@ -111,7 +111,9 @@ Không lớp nào có hai cơ cấu. Với `weight_inference = "declared_only"`:
 11 lớp phải so với nhóm tham chiếu khác cơ cấu (`peer_scheme_mixed`). 38 lớp bị DATA_QUALITY_REVIEW vì thiếu cơ cấu.
 Không lớp đồ án hoặc lớp thiếu cơ cấu nào được ADJUSTMENT_PROPOSED.
 
-### MAE theo năm khi thêm `w_attendance`, `w_continuous`, `w_exam` vào mô hình (trước → sau)
+### Thử nghiệm âm: thêm `w_attendance`, `w_continuous`, `w_exam` vào đặc trưng mô hình (đã bỏ)
+
+Kết quả thử (trước → sau khi thêm):
 
 | Năm | BTC – Ridge | BTC – CatBoost | BTC – mô hình chọn |
 |---|---|---|---|
@@ -125,7 +127,49 @@ Không lớp đồ án hoặc lớp thiếu cơ cấu nào được ADJUSTMENT_P
 MAE và bias theo trạng thái lịch sử (mô hình chọn): HAS_HISTORY 1,149 → 1,180 (bias −0,065 → −0,097);
 NEW_STUDENT 1,368 → 1,457 (+0,849 → +0,952); CENSORED_HISTORY 1,353 → 1,360 (−0,035 → −0,103).
 
+**Quyết định:** bỏ `w_*` khỏi đặc trưng mô hình và bỏ nhóm SHAP `assessment`; `w_*` chỉ dùng cho nhóm tham chiếu và phân rã Phase 2.
+Sau khi bỏ, MAE trở lại đúng số của Phase 0 ở mọi năm (BTC: 1,611 / 1,239 / 1,235 / 1,162 / 0,994 / 0,966).
+
 Trên dữ liệu BTC, thêm trọng số làm **mô hình được chọn kém đi** ở 5/6 năm (chỉ 2024 tốt hơn 0,003).
 Cách giải thích có thể: cơ cấu đổi từ 10/20/70 sang 10/40/50 theo thời gian, nên mô hình ngoài thời gian luôn gặp
 cơ cấu ít có trong dữ liệu huấn luyện; năm 2019 phần lớn là lớp một đầu điểm (0/0/100). Demo không đổi vì mọi lớp demo
 đều 10/30/60. Đẳng thức SHAP (Phase 1) vẫn đúng: sai số lớn nhất 9·10⁻¹⁶; nhóm `assessment` có |SHAP| TB 0,16 điểm.
+
+### Bias theo năm × nhóm lịch sử (sau khi bỏ `w_*`)
+
+Chi tiết (kèm dòng ALL) ở `reports/bias_by_year.csv`, sinh bằng `scripts/bias_report.py`.
+**Dữ liệu BTC** (mô hình được chọn; MAE / bias = điểm thực − kỳ vọng):
+
+| Năm | Trạng thái | n | MAE | Bias |
+|---|---|---|---|---|
+| 2020 | CENSORED_HISTORY | 334 | 2,18 | -1,27 |
+| 2020 | HAS_HISTORY | 4.217 | 1,60 | -0,81 |
+| 2020 | NEW_STUDENT | 477 | 1,28 | +0,40 |
+| 2021 | CENSORED_HISTORY | 242 | 1,57 | +1,07 |
+| 2021 | HAS_HISTORY | 4.460 | 1,03 | +0,24 |
+| 2021 | NEW_STUDENT | 556 | 2,75 | +2,70 |
+| 2022 | CENSORED_HISTORY | 180 | 1,23 | -0,66 |
+| 2022 | HAS_HISTORY | 4.545 | 1,18 | -0,43 |
+| 2022 | NEW_STUDENT | 570 | 1,70 | +1,38 |
+| 2023 | CENSORED_HISTORY | 266 | 1,09 | +0,21 |
+| 2023 | HAS_HISTORY | 4.411 | 1,18 | +0,38 |
+| 2023 | NEW_STUDENT | 641 | 1,10 | +0,75 |
+| 2024 | CENSORED_HISTORY | 360 | 1,11 | +0,41 |
+| 2024 | HAS_HISTORY | 4.828 | 1,00 | -0,03 |
+| 2024 | NEW_STUDENT | 756 | 0,88 | +0,11 |
+| 2025 | CENSORED_HISTORY | 495 | 1,05 | +0,02 |
+| 2025 | HAS_HISTORY | 5.451 | 0,98 | +0,17 |
+| 2025 | NEW_STUDENT | 685 | 0,83 | +0,12 |
+
+**Demo** (mô hình được chọn; MAE / bias = điểm thực − kỳ vọng):
+
+| Năm | Trạng thái | n | MAE | Bias |
+|---|---|---|---|---|
+| 2020 | CENSORED_HISTORY | 12 | 0,68 | +0,35 |
+| 2020 | HAS_HISTORY | 948 | 1,16 | +0,75 |
+| 2021 | HAS_HISTORY | 960 | 0,83 | +0,02 |
+| 2022 | HAS_HISTORY | 960 | 0,84 | +0,18 |
+| 2023 | HAS_HISTORY | 960 | 0,84 | -0,14 |
+| 2024 | HAS_HISTORY | 960 | 0,87 | +0,03 |
+
+Tân SV được dự báo thấp hơn thực tế rõ nhất ở 2021 (+2,70) và 2022 (+1,38); từ 2024 bias giảm còn khoảng +0,1.

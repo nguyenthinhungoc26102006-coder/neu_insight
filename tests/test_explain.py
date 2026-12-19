@@ -48,7 +48,7 @@ def test_feature_names_map_to_groups():
     assert _source_variable("cat__cohort_infrequent_sklearn") == "cohort"
     assert _source_variable("num__prior_mean") == "prior_mean"
     assert group_of(_source_variable("num__missingindicator_prior_std")) == "experience"
-    assert group_of(_source_variable("num__missingindicator_w_exam")) == "assessment"
-    assert group_of("w_continuous") == "assessment" and group_of("prior_mean") == "ability"
+    assert group_of("prior_mean") == "ability" and group_of("is_new_student") == "experience"
+    assert "shap_assessment" not in SHAP_COLUMNS
     with pytest.raises(ValueError):
         _source_variable("cat__unknownvar_x")

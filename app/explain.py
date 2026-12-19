@@ -20,12 +20,10 @@ SHAP_GROUPS = {
     "course": ["course", "group", "credits", "ep", "project"],
     "cohort": ["cohort", "faculty"],
     "time": ["year_start", "semester"],
-    "assessment": ["w_attendance", "w_continuous", "w_exam"],
 }
 # Vietnamese labels for user-facing explanations (Phase 2).
 SHAP_GROUP_LABELS = {"ability": "Năng lực nền", "experience": "Kinh nghiệm học tập",
-                     "course": "Đặc điểm học phần", "cohort": "Khóa/khoa", "time": "Thời gian",
-                     "assessment": "Cơ cấu đánh giá"}
+                     "course": "Đặc điểm học phần", "cohort": "Khóa/khoa", "time": "Thời gian"}
 SHAP_COLUMNS = [f"shap_{g}" for g in SHAP_GROUPS] + ["shap_baseline"]
 _VAR_TO_GROUP = {v: g for g, vs in SHAP_GROUPS.items() for v in vs}
 assert set(CAT + NUM) <= set(_VAR_TO_GROUP), "every model feature needs a SHAP group"
@@ -33,12 +31,8 @@ _INDICATOR = "missingindicator_"
 
 
 def group_of(variable: str) -> str:
-    """SHAP group of a model variable; a missing indicator of a weight joins `assessment`,
-    every other missing indicator (history features, Phase 0) joins `experience`."""
-    if variable.startswith(_INDICATOR):
-        base = variable[len(_INDICATOR):]
-        return "assessment" if base in SHAP_GROUPS["assessment"] else "experience"
-    return _VAR_TO_GROUP[variable]
+    """SHAP group of a model variable; every missing indicator (Phase 0) joins `experience`."""
+    return "experience" if variable.startswith(_INDICATOR) else _VAR_TO_GROUP[variable]
 
 
 def _source_variable(name: str) -> str:

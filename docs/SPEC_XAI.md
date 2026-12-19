@@ -54,6 +54,7 @@ Hàm `explain_predictions(df) -> df` thêm cột cho các dòng có `expected`:
 - CatBoost: `model.get_feature_importance(Pool(X, cat_features=CAT), type="ShapValues")`.
 - Cộng SHAP theo nhóm và ghi cột `shap_<nhóm>`:
   - `ability`: prior_mean, prior_std, prior_group_mean
+  - (nhóm `assessment` đã bỏ – xem Phase 1b mục 3)
   - `experience`: prior_count, prior_group_count, prior_credits, is_new_student,
     is_censored_history, và các cột chỉ báo thiếu (`num__missingindicator_*`) của Phase 0
   - `course`: course, group, credits, ep, project
@@ -78,7 +79,8 @@ Bối cảnh: các năm đầu dùng 10/20/70, các năm sau dùng 10/40/50. Tr�
      không lớp nào có 2 scheme). 11 scheme khác nhau; chuyển 10/20/70 → 10/40/50 từ HK2 2021-22.
      Lớp có khai báo khớp công thức rất tốt (0,3% dòng lệch > 0,15).
    - **Lớp thiếu trọng số** – chỉ chọn trong các scheme BTC đã dùng, không ước lượng tự do (không NNLS).
-     Config `weight_inference = "verified"` (mặc định) hoặc `"declared_only"` (bỏ qua bước 2–3).
+     Config `weight_inference = "verified"` (mặc định) hoặc `"declared_only"` (chỉ bỏ bước 2 và 3;
+     bước 1 vẫn chạy vì đó là dữ liệu BTC khai báo ở lớp cùng môn cùng kỳ).
      0. (Bỏ qua – đã đo, số liệu ở mục Bối cảnh ở trên.)
      1. Cùng môn + cùng năm học + cùng học kỳ có đúng 1 scheme khai báo → `COURSE_TERM_FILLED`
         (chỉ nhận nếu kiểm tra khớp ở bước 3 cũng đạt). KHÔNG lấy từ năm học khác.
@@ -101,13 +103,17 @@ Bối cảnh: các năm đầu dùng 10/20/70, các năm sau dùng 10/40/50. Tr�
 2. **Nhóm tham chiếu cùng cơ cấu** (`detection.ReferenceIndex`): ở cả 4 tầng chỉ lấy lớp có cùng
    `weight_scheme`. Nếu không tầng nào đủ ≥ 2 lớp cùng scheme → chạy lại 4 tầng không ràng buộc
    scheme và gắn `peer_scheme_mixed = True`. Lớp thiếu scheme được ghép như cũ (không ràng buộc).
-3. **Đặc trưng mô hình** (`modeling.py`): thêm `w_attendance`, `w_continuous`, `w_exam` vào NUM
-   cho Ridge và CatBoost (thiếu → xử lý như giá trị khuyết theo Phase 0).
-4. **SHAP** (`explain.py`): thêm nhóm `assessment` = w_attendance, w_continuous, w_exam
-   (nhãn hiển thị "Cơ cấu đánh giá"); bỏ 3 biến này khỏi các nhóm khác.
-5. Chạy lại benchmark MAE của Phase 0 (trước/sau khi thêm trọng số) và ghi vào BENCHMARK_AND_VALIDATION.md.
+3. **[ĐÃ QUYẾT – không dùng]** Đưa `w_*` vào đặc trưng mô hình: đã thử, MAE trên dữ liệu thật xấu đi ở
+   5/6 năm (vd 2020: 1,61 → 1,75; 2022: 1,235 → 1,285) và bias tân SV tăng (+0,85 → +0,95). Lý do:
+   cơ cấu đổi theo thời gian nên mô hình học-từ-quá-khứ gặp cơ cấu hiếm. → Bỏ `w_*` khỏi đặc trưng
+   và bỏ nhóm SHAP `assessment`; `w_*` chỉ dùng cho nhóm tham chiếu (bước 2) và phân rã Phase 2.
+   Ghi kết quả thử nghiệm âm này vào BENCHMARK_AND_VALIDATION.md.
+4. **Cô lập test:** pytest không được ghi vào `output/` hay `reports/` thật – dùng thư mục tạm
+   (`tmp_path`/biến môi trường cho thư mục output).
+5. Benchmark bias theo năm × (NEW_STUDENT / HAS_HISTORY / CENSORED_HISTORY), mô hình được chọn,
+   ghi `reports/bias_by_year.csv`; chat chỉ in bảng tổng hợp ≤ 25 dòng (năm × nhóm: n, MAE, bias).
 
-**Kiểm tra:** test cũ đạt; đẳng thức SHAP của Phase 1 vẫn đúng; với lớp không có
+**Kiểm tra:** test cũ đạt; đẳng thức SHAP của Phase 1 vẫn đúng (sau khi bỏ `assessment`); với lớp không có
 `peer_scheme_mixed`, mọi lớp tham chiếu cùng `weight_scheme`; báo số lớp bị `peer_scheme_mixed` (1 dòng).
 Hiển thị cho người dùng: thêm weight_scheme, weight_source, weight_match_rate vào anomalies.csv,
 summary.json (đếm theo weight_source) và trang chi tiết lớp (1 dòng chữ).

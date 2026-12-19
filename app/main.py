@@ -1,6 +1,6 @@
 """Local single-workstation FastAPI dashboard. Do NOT expose raw student files publicly."""
 from __future__ import annotations
-import io,json,threading,time,uuid,zipfile
+import io,json,os,threading,time,uuid,zipfile
 from pathlib import Path
 import pandas as pd
 from fastapi import FastAPI,File,UploadFile,HTTPException,Query
@@ -9,9 +9,10 @@ from fastapi.staticfiles import StaticFiles
 from .pipeline import analyze,Result
 
 ROOT=Path(__file__).resolve().parent.parent
-OUT=ROOT/"output"
-OUT.mkdir(exist_ok=True)
-REPORTS=ROOT/"reports"
+# Result folders can be redirected (tests use a temporary folder, never the real results).
+OUT=Path(os.environ.get("NEU_OUTPUT_DIR") or ROOT/"output")
+OUT.mkdir(parents=True,exist_ok=True)
+REPORTS=Path(os.environ.get("NEU_REPORTS_DIR") or ROOT/"reports")
 app=FastAPI(title="NEU Grade Intelligence",version="1.0.0",description="3-stage academic analytics; local-only demonstration")
 app.mount("/assets",StaticFiles(directory=str(ROOT/"web")),name="assets")
 app.state.job={"state":"EMPTY","stage":"Chưa có dữ liệu","id":None}

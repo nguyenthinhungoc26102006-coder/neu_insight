@@ -16,8 +16,9 @@ except ImportError:
 CAT = ["course","group","faculty","cohort","ep","project"]
 NUM = ["credits","semester","year_start","prior_count","prior_mean","prior_std",
        "prior_group_mean","prior_group_count","prior_credits",
-       "is_new_student","is_censored_history",
-       "w_attendance","w_continuous","w_exam"]
+       "is_new_student","is_censored_history"]
+# Class weights (w_*) are deliberately NOT features: tried in Phase 1b, they worsened
+# out-of-time MAE in 5 of 6 years because the scheme changes over time.
 
 
 def _feature_table(df:pd.DataFrame)->pd.DataFrame:
