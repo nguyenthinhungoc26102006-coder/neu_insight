@@ -7,7 +7,8 @@ from app.config import SETTINGS
 from app.engine import read_grade_csv, clean_grades, add_prior_features, add_history_status, add_weights, WEIGHT_COL
 from app.modeling import out_of_time_predictions
 from app.detection import detect_sections
-from app.explain import explain, ABILITY_GROUPS, CLASS_PARTS, COMPONENTS, _cause_and_action
+from app.explain import explain, ABILITY_GROUPS, CLASS_PARTS, COMPONENTS, SHAP_GROUPS, _cause_and_action, _data_stats
+from app.detection import ReferenceIndex
 
 BASE = Path(__file__).resolve().parents[1]
 HP = "Điểm HP (thang 10)"
@@ -83,9 +84,7 @@ def test_other_scheme_is_structure_not_off_formula(result):
         assert r.n_formula_mismatch == 0
     strong = by.loc["D241071"]
     assert strong.main_cause == "structure" and strong.recommended_action == "REVIEW_ONLY"
-    # TODO Phase 2b-B: with model-based off_formula (Phase R peers mix schemes) the remainder
-    # still carries model differences; restore |class_off_formula| < 0.25 after the data identity.
-    assert strong.class_structure > 0.25 and abs(strong.class_off_formula) < strong.class_structure
+    assert strong.class_structure > 0.25 and abs(strong.class_off_formula) < 0.25
     assert "cơ cấu trọng số" in strong.xai_explanation
     # Classes compared with their own scheme carry no structure term.
     assert (sec.loc[~sec.peer_scheme_mixed.astype(bool), "class_structure"].fillna(0) == 0).all()
@@ -128,3 +127,24 @@ def test_cause_rules():
         == ("structure", "REVIEW_ONLY")
     assert _cause_and_action(_r(explain_status="NO_REFERENCE"), "INSUFFICIENT_EVIDENCE", True, False, False, c)[0] \
         == "NO_REFERENCE"
+
+
+def test_data_identity_split(result):
+    """Phase 2b: with a shared scheme, off_formula is exactly the gap in mean formula residual,
+    and the component SHAP groups add up to each component forecast."""
+    rows, sec = result
+    for k in COMPONENTS:
+        v = rows[rows[f"exp_{k}"].notna()]
+        total = v[[f"shapc_{k}_{g}" for g in list(SHAP_GROUPS) + ["baseline"]]].sum(axis=1)
+        assert np.abs(total - v[f"exp_{k}"]).max() < 1e-9
+    stats, index = _data_stats(rows), ReferenceIndex(sec)
+    same = sec[~sec.peer_scheme_mixed.astype(bool) & (sec.explain_status == "MODEL_DECOMPOSITION")
+               & sec.class_off_formula.notna()]
+    assert len(same) > 100
+    for _, s in same.iterrows():
+        peers, _, _ = index.lookup(s)
+        ref = stats.loc[[p for p in peers.section if p in stats.index]]
+        ref = ref[ref.n_model > 0]
+        assert abs(s.class_off_formula - (stats.loc[s.section, "fr_model"] - ref.fr_model.mean())) < 1e-9
+    declared = sec[(sec.weight_source == "DECLARED") & sec.class_off_formula.notna()]
+    assert declared.class_off_formula.abs().median() < 0.05

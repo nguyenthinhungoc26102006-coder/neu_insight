@@ -102,21 +102,25 @@ def _row(r, sec):
     return r.sections.set_index("section").loc[sec]
 
 
+@pytest.mark.slow
 def test_injected_exam_and_continuous_are_attributed(scenario):
     assert _row(scenario, EXAM_SEC).main_cause == "exam"
     assert _row(scenario, CONT_SEC).main_cause == "continuous"
 
 
+@pytest.mark.slow
 def test_injected_hp_only_is_off_formula_and_never_adjusted(scenario):
     s = _row(scenario, OFF_SEC)
     assert s.main_cause == "off_formula"
     assert s.adjustment_status != "ADJUSTMENT_PROPOSED"
 
 
+@pytest.mark.slow
 def test_strongest_students_class_is_ability(scenario):
     assert _row(scenario, ABLE_SEC).main_cause in ("ABILITY", "NONE")
 
 
+@pytest.mark.slow
 def test_decomposition_identities_hold(scenario):
     s = scenario.sections[scenario.sections.explain_status == "MODEL_DECOMPOSITION"]
     assert len(s) > 100
@@ -129,6 +133,7 @@ def test_decomposition_identities_hold(scenario):
     assert np.abs(v[SHAP_COLUMNS].sum(axis=1) - v.expected).max() < 1e-6
 
 
+@pytest.mark.slow
 def test_adjusted_classes_obey_guardrails(scenario):
     p, g = SETTINGS.pass_threshold, scenario.grades
     prop = scenario.sections[scenario.sections.adjustment_status == "ADJUSTMENT_PROPOSED"]
@@ -141,6 +146,7 @@ def test_adjusted_classes_obey_guardrails(scenario):
     assert (g.loc[g.score == 0, "adjusted_score"] == 0).all()
 
 
+@pytest.mark.slow
 def test_explain_endpoint(scenario):
     from fastapi.testclient import TestClient
     from app.main import app

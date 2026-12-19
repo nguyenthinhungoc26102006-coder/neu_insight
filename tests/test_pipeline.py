@@ -1,4 +1,5 @@
 from pathlib import Path
+import pytest
 import numpy as np
 import pandas as pd
 from app.pipeline import analyze
@@ -26,6 +27,7 @@ def test_strict_previous_semester_no_same_term_leakage():
         assert all(sub.prior_count==len(old))
         if len(old):assert np.allclose(sub.prior_mean,old.score.mean())
 
+@pytest.mark.slow
 def test_complete_synthetic_pipeline():
     r=analyze((BASE/"sample"/"demo_synthetic.csv").read_bytes())
     sec=r.sections.set_index("section")

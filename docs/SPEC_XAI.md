@@ -26,7 +26,7 @@ Giữ lại (chỉ phục vụ giải thích / góp ý GVHD):
 - Phân rã Phase 2 (dùng mô hình thành phần **không** có offset 1c), khoản `class_structure` – nay khác 0
   thường xuyên hơn vì nhóm tham chiếu có thể lẫn cơ cấu; main_cause `structure` → REVIEW_ONLY.
 - Phase 2b mục B (phân rã theo đẳng thức dữ liệu) – chỉ ảnh hưởng phần giải thích.
-- Phase 3: điều kiện nguyên nhân (exam/continuous mới được dịch điểm), `shift_from_<k>`, CLASS_UNSPLIT.
+- Phase 3: `shift_from_<k>`, CLASS_UNSPLIT; điều kiện nguyên nhân sẽ được thay bằng Phase 3b.
 - Phase 4: rào ngưỡng đạt 4,5, BOUNDARY_CLIPPED, ZERO_KEPT, kiểm tra bảo toàn khoảng cách.
 
 **Kiểm tra (bắt buộc, dữ liệu thật, chỉ in số tổng hợp):**
@@ -274,7 +274,39 @@ phần) nên đang chứa **sai khác giữa các mô hình**, không phải l�
 Nếu vẫn 0: báo bảng first_failed_condition để nhóm quyết định nới điều kiện nào (không tự nới).
 
 ---
-## Phase 3 – Hiệu chỉnh theo nguyên nhân (`app/remediation.py`)
+## Phase 3b – Hiệu chỉnh theo phần + làm sạch dữ liệu (đã duyệt; làm SAU Phase R và Phase 2b mục B)
+
+Thay quy tắc bật/tắt "main_cause ∈ {exam, continuous}" của Phase 3 bằng xử lý theo 3 nguyên nhân trong đề bài:
+độ khó đề (Thi), tiêu chí chấm không đồng nhất (KTTX, CC), sai lệch dữ liệu (ngoài công thức).
+
+1. **Dịch điểm theo phần** (lớp đủ các điều kiện thống kê như bản gốc: nhãn có hướng, MODEL_RESIDUAL,
+   bằng chứng, |δ̂| > 0,35, |δ̂| > 1,645·SD_post):
+   - `grading_part = class_exam + class_continuous + class_attendance`
+   - Nếu `class_part` và `grading_part` cùng dấu với δ̂ và |grading_part| ≥ 0,25:
+     `applied_shift = clip(δ̂ · grading_part / class_part, −1,5, +1,5)`; nếu |class_part| < 0,25 hoặc
+     ngược dấu → không dịch (REVIEW_REQUIRED, ghi lý do).
+   - `shift_from_<k> = applied_shift · class_<k> / grading_part` cho k ∈ {exam, continuous, attendance}
+     (tổng = applied_shift). Không dịch phần `class_structure` và `class_off_formula`.
+   - Lớp đồ án, lớp MISSING (CLASS_UNSPLIT), main_cause ∈ {ABILITY, NONE, structure}: không dịch.
+2. **Làm sạch dữ liệu – `DATA_CORRECTION_PROPOSED`** (độc lập với nhãn bất thường; chỉ lớp có weight_source
+   ∈ {DECLARED, COURSE_TERM_FILLED, VERIFIED_MATCH}, không áp dụng đồ án/SINGLE_SCORE):
+   - Dòng có đủ thành phần theo cơ cấu và |score − Σ w·comp| > 0,15 → `corrected_score = round(Σ w·comp, 1)`,
+     `record_status = DATA_CORRECTION_PROPOSED`, ghi lý do "Điểm HP không khớp công thức CC/KTTX/Thi".
+   - Thành phần trống (không phải điểm 0) → không đề xuất (không đoán điểm thiếu). Điểm 0 do vắng thi giữ nguyên.
+   - Nếu lớp cũng được dịch điểm: áp dụng làm sạch trước, dịch sau; ghi cả hai cột.
+   - summary.json: số dòng và số lớp DATA_CORRECTION_PROPOSED.
+3. Rào an toàn Phase 4 áp dụng cho điểm cuối cùng (ngưỡng đạt 4,5, BOUNDARY_CLIPPED, ZERO_KEPT, bảo toàn
+   khoảng cách – kiểm tra trên phần dịch điểm, không tính dòng được làm sạch).
+4. Câu giải thích: "Đề xuất giảm 1,26 điểm (từ Thi 1,07; KTTX 0,16; CC 0,03). Không dịch phần ngoài công thức
+   (−0,14) và phần khác cơ cấu."
+
+**Kiểm tra:** test tiêm +1,5 vào Thi → dịch ≈ λ·1,05 (trong giới hạn); tiêm vào HP (giữ thành phần) → không
+dịch, các dòng bị tiêm được DATA_CORRECTION_PROPOSED với corrected_score = điểm trước khi tiêm; tiêm vào CC → có
+dịch (phần CC); lớp SV giỏi → không dịch. So với bản gốc trên dữ liệu thật: nhãn không đổi; in số lớp dịch điểm,
+mức dịch trung bình so với δ̂ gốc, số dòng/lớp DATA_CORRECTION_PROPOSED.
+
+---
+## Phase 3 – Hiệu chỉnh theo nguyên nhân (`app/remediation.py`) [điều kiện nguyên nhân thay bởi Phase 3b]
 
 - Thứ tự trong `pipeline.py`: predictions → detect_sections → **explain** → adjust_grades → tci.
 - Thêm điều kiện thứ 5 cho ADJUSTMENT_PROPOSED: `recommended_action == "ADJUST_ALLOWED"`.

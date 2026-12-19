@@ -273,3 +273,17 @@ mức dịch EB và độ lệch chuẩn hậu nghiệm trùng tuyệt đối (s
 2 lớp bị chặn đều do điều kiện nguyên nhân (main_cause = off_formula); không lớp mới nào được đề xuất; 875 lớp còn lại giữ
 nguyên trạng thái. 8 SV giữ điểm gốc do THRESHOLD_EXCEPTION, 46 điểm BOUNDARY_CLIPPED; max_distance_error = 0.
 Thời gian pipeline: 124 s (gốc 87 s; phần thêm là SHAP và mô hình thành phần).
+
+## Phase 2b mục B – Phân rã theo đẳng thức dữ liệu (đo ngày 19/12/2026)
+
+Lớp có cơ cấu: `score = Σ w_k·comp_k + formula_resid`, `comp_k = exp_k + resid_k`; off_formula = chênh lệch
+TB phần dư công thức (khi nhóm tham chiếu cùng cơ cấu), không còn chứa sai khác giữa các mô hình.
+Mô hình thành phần (chỉ ở lớp giải thích) dùng Ridge điền trung vị + chỉ báo thiếu: với điền 0, phần dư
+Thi/KTTX tăng ~0,7 điểm theo mỗi điểm `prior_mean` (demo), khiến lớp SV giỏi bị đọc là "lệch ở Thi".
+Phần phát hiện vẫn dùng mô hình HP gốc.
+
+Dữ liệu BTC: đẳng thức gap / nhóm SHAP / các phần của lớp sai số ≤ 4·10⁻¹⁵; off_formula = chênh lệch phần dư
+công thức ở 426 lớp cùng cơ cấu (sai số ≤ 4·10⁻¹⁵); trung vị |off_formula| lớp DECLARED 0,0071 (522 lớp).
+main_cause: NONE 356, exam 221, ABILITY 117, NO_MODEL 62, continuous 56, CLASS_UNSPLIT 36, NO_REFERENCE 14,
+off_formula 11 (trước 56), structure 3, attendance 1. Nhãn 877/877 vẫn trùng bản gốc. ADJUSTMENT_PROPOSED 8/11;
+3 lớp bị chặn có main_cause NONE (2) và ABILITY (1); 11 SV THRESHOLD_EXCEPTION.

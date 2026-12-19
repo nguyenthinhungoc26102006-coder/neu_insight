@@ -11,6 +11,11 @@ clipping, so baseline + factors always equals `expected`.
 from __future__ import annotations
 import numpy as np
 import pandas as pd
+from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import Ridge
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from .modeling import CAT, NUM, _feature_table, _ridge, _catboost, _split
 
 SHAP_GROUPS = {
@@ -26,12 +31,13 @@ SHAP_GROUP_LABELS = {"ability": "Năng lực nền", "experience": "Kinh nghiệ
                      "baseline": "Mức nền"}
 SHAP_COLUMNS = [f"shap_{g}" for g in SHAP_GROUPS] + ["shap_baseline"]
 _VAR_TO_GROUP = {v: g for g, vs in SHAP_GROUPS.items() for v in vs}
+_INDICATOR = "missingindicator_"
 assert set(CAT + NUM) <= set(_VAR_TO_GROUP), "every model feature needs a SHAP group"
 
 
 def group_of(variable: str) -> str:
-    """SHAP group of a model variable."""
-    return _VAR_TO_GROUP[variable]
+    """SHAP group of a model variable; missing-history indicators (component models) -> experience."""
+    return "experience" if variable.startswith(_INDICATOR) else _VAR_TO_GROUP[variable]
 
 
 def _source_variable(name: str) -> str:
@@ -51,8 +57,21 @@ def _dense(m):
     return m.toarray() if hasattr(m, "toarray") else np.asarray(m)
 
 
-def _ridge_shap(x_train, y_train, x_test):
-    model = _ridge().fit(x_train, y_train)
+def _component_ridge():
+    """Ridge for the CC/KTTX/Thi models of the explanation layer only. Same features and
+    penalty as the HP Ridge, but missing history is filled with the median plus a missing
+    indicator: with a 0 fill, Ridge barely follows prior_mean and leaves the students' level
+    in the class residual (strong students would read as a lenient exam). Detection keeps
+    the original HP model (Phase R)."""
+    preprocess = ColumnTransformer([
+        ("cat", OneHotEncoder(handle_unknown="ignore", min_frequency=3), CAT),
+        ("num", Pipeline([("imp", SimpleImputer(strategy="median", add_indicator=True)),
+                          ("std", StandardScaler())]), NUM)])
+    return Pipeline([("features", preprocess), ("reg", Ridge(alpha=30.0, solver="lsqr"))])
+
+
+def _ridge_shap(x_train, y_train, x_test, factory=_ridge):
+    model = factory().fit(x_train, y_train)
     pre, reg = model.named_steps["features"], model.named_steps["reg"]
     xt_test = _dense(pre.transform(x_test))
     mu = _dense(pre.transform(x_train)).mean(axis=0)
@@ -104,14 +123,19 @@ def explain_predictions(df: pd.DataFrame) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------------------------
-# Phase 2: decomposition of a section's gap to its reference group.
+# Phase 2 / 2b: decomposition of a section's gap to its reference group.
 #
-#   gap          = mean(score)_s - mean(score)_g
-#   ability_part = mean(expected)_s - mean(expected)_g = sum over SHAP groups of ability_<group>
-#   class_part   = gap - ability_part
-#                = sum_k class_<k> + class_structure + class_off_formula
-# The reference value of every statistic is the plain average over the peer sections of their
-# section-level means, so every part adds up exactly.
+# Classes with a weight scheme (Phase 2b, data identity, row by row):
+#   score = sum_k w_k * comp_k + formula_resid,   comp_k = exp_k + resid_k   (blank comp = 0)
+#   ability_part      = sum_k w_k,s * (mean exp_k,s   - mean exp_k,g)
+#   class_<k>         = w_k,s * (mean resid_k,s - mean resid_k,g)
+#   class_structure   = sum_k (w_k,s - mean w_k,g) * mean comp_k,g      (peer_scheme_mixed only)
+#   class_off_formula = gap - ability_part - sum_k class_<k> - class_structure
+#                     = mean formula_resid_s - mean formula_resid_g when all peers share the scheme
+#   ability_<group>   = sum_k w_k,s * (mean shap_<k>,<group>,s - mean shap_<k>,<group>,g)
+# Classes without a scheme / project classes keep the HP-model split (gap = ability + class).
+# Reference values are plain averages over the peer sections of their section means, so every
+# part adds up exactly.
 # ---------------------------------------------------------------------------------------------
 from .config import SETTINGS, Settings
 from .engine import COMPONENTS, is_project
@@ -142,29 +166,75 @@ _RECOMMEND = {
 
 
 def component_predictions(df: pd.DataFrame, config: Settings = SETTINGS) -> pd.DataFrame:
-    """exp_<k> and resid_<k> = comp - exp_<k> for k in CC/KTTX/Thi.
+    """exp_<k>, resid_<k> = comp - exp_<k> and grouped SHAP shapc_<k>_<group> for CC/KTTX/Thi.
 
     Each component gets a Ridge model built exactly like the HP model: same features, year Y
     trained only on years < Y (rows where the component exists), at least
-    `component_min_train` training rows (no year x status offset: Phase R).
+    `component_min_train` training rows (no year x status offset: Phase R); missing history is
+    median-filled with indicators (see _component_ridge). SHAP is the exact
+    linear one; shapc_<k>_baseline = exp_<k> - sum of the groups (intercept and [0,10] clip).
     """
     out = df.copy()
     x = _feature_table(out)
     has_year = out.year_start.notna()
     years = sorted(out.loc[has_year, "year_start"].astype(int).unique())
     for k in COMPONENTS:
-        raw = pd.Series(np.nan, index=out.index)
+        raw = np.full(len(out), np.nan)
+        shap = {g: np.full(len(out), np.nan) for g in SHAP_GROUPS}
         present = out[k].notna() & has_year
         for year in years:
             training = present & (out.year_start < year)
             testing = present & (out.year_start == year)
             if training.sum() < config.component_min_train or not testing.any():
                 continue
-            model = _ridge().fit(x.loc[training], out.loc[training, k])
-            raw[testing] = np.clip(model.predict(x.loc[testing]), 0, 10)
+            phi, variables, pred = _ridge_shap(x.loc[training], out.loc[training, k], x.loc[testing],
+                                               _component_ridge)
+            rows = testing.to_numpy()
+            raw[rows] = np.clip(pred, 0, 10)
+            groups = np.array([group_of(v) for v in variables])
+            for g in SHAP_GROUPS:
+                shap[g][rows] = phi[:, groups == g].sum(axis=1)
         out[f"exp_{k}"] = raw
         out[f"resid_{k}"] = out[k] - out[f"exp_{k}"]
+        for g in SHAP_GROUPS:
+            out[f"shapc_{k}_{g}"] = shap[g]
+        out[f"shapc_{k}_baseline"] = raw - sum(shap[g] for g in SHAP_GROUPS)
     return out
+
+
+def _data_stats(df: pd.DataFrame) -> pd.DataFrame:
+    """Section means for the data-identity split (Phase 2b).
+
+    A row is used when it has a score and, for every component the row's own scheme weights
+    (or every component when the row has no scheme), the component itself (raw set) and also
+    its forecast exp_<k> (model set). Blank components of zero weight count as 0.
+    """
+    w_cols = [f"w_{k}" for k in COMPONENTS]
+    d = df[df.score.notna()].copy()
+    w = d[w_cols].to_numpy(dtype=float) if set(w_cols) <= set(d.columns) else np.full((len(d), 3), np.nan)
+    need = ~(w == 0)                                    # NaN weight -> needed
+    comp = d[list(COMPONENTS)].to_numpy(dtype=float)
+    exp = d[[f"exp_{k}" for k in COMPONENTS]].to_numpy(dtype=float)
+    raw_ok = (~need | ~np.isnan(comp)).all(axis=1)
+    model_ok = raw_ok & (~need | ~np.isnan(exp)).all(axis=1)
+    comp0 = np.nan_to_num(comp)
+    d["fr"] = d.score.to_numpy() - (w * comp0).sum(axis=1)          # NaN when no scheme
+    for i, k in enumerate(COMPONENTS):
+        d[f"c0_{k}"] = comp0[:, i]
+    raw = d[raw_ok].groupby("section", observed=True).agg(
+        n_raw=("score", "size"), score_raw=("score", "mean"), fr_raw=("fr", "mean"),
+        **{f"comp_raw_{k}": (f"c0_{k}", "mean") for k in COMPONENTS})
+    shap_cols = [f"shapc_{k}_{g}" for k in COMPONENTS for g in ABILITY_GROUPS]
+    model = d[model_ok].groupby("section", observed=True).agg(
+        n_model=("score", "size"), score_model=("score", "mean"), fr_model=("fr", "mean"),
+        **{f"comp_model_{k}": (f"c0_{k}", "mean") for k in COMPONENTS},
+        **{f"exp_{k}": (f"exp_{k}", "mean") for k in COMPONENTS},
+        **{f"resid_{k}": (f"resid_{k}", "mean") for k in COMPONENTS},
+        **{c: (c, "mean") for c in shap_cols})
+    stats = raw.join(model, how="outer")
+    stats["n_raw"] = stats.n_raw.fillna(0).astype(int)
+    stats["n_model"] = stats.n_model.fillna(0).astype(int)
+    return stats
 
 
 def _section_stats(df: pd.DataFrame) -> pd.DataFrame:
@@ -254,11 +324,12 @@ def _cause_and_action(r: dict, label: str, splittable: bool, project: bool, miss
 
 def decompose_sections(df: pd.DataFrame, sections: pd.DataFrame,
                        config: Settings = SETTINGS) -> pd.DataFrame:
-    """Add the Phase 2 decomposition columns to `sections` (output of detect_sections).
+    """Add the Phase 2/2b decomposition columns to `sections` (output of detect_sections).
 
-    df must carry shap_* (explain_predictions) and resid_<k> (component_predictions).
+    df must carry shap_* (explain_predictions) and exp_/resid_/shapc_ (component_predictions).
     """
-    stats = _section_stats(df)
+    hp_stats = _section_stats(df)          # HP-model split: classes without a usable scheme
+    data_stats = _data_stats(df)          # data-identity split (Phase 2b): classes with a scheme
     index = ReferenceIndex(sections)
     nan = float("nan")
     tol = config.weight_match_tolerance
@@ -278,49 +349,67 @@ def decompose_sections(df: pd.DataFrame, sections: pd.DataFrame,
         sec = s.section
         r = {c: nan for c in DECOMPOSITION_COLUMNS}
         r["n_formula_mismatch"] = mismatches.get(sec, nan)
+        project = bool(is_project(pd.Series([s.get("project", "")])).iloc[0])
+        missing = s.get("weight_source") == "MISSING" or not isinstance(s.get("weight_scheme"), str)
+        splittable = (not project and not missing
+                      and s.get("weight_source") in config.decomposition_weight_sources)
+        stats = data_stats if splittable else hp_stats
         peers, _, _ = index.lookup(s)
         peer_ids = [p for p in (peers.section if len(peers) else []) if p in stats.index]
         st = stats.loc[sec] if sec in stats.index else None
         g = stats.loc[peer_ids]
+        g = g[g.n_raw > 0]
         g_model = g[g.n_model > 0]
-        if st is None or len(g) < 2:
+        if st is None or st.n_raw == 0 or len(g) < 2:
             r["explain_status"], r["explain_peers"] = "NO_REFERENCE", len(g)
             mode = None
         elif st.n_model >= config.min_predicted_rows and len(g_model) >= 2:
             mode, ref = "MODEL_DECOMPOSITION", g_model
         else:
             mode, ref = "RAW_COMPONENTS_ONLY", g
-        project = bool(is_project(pd.Series([s.get("project", "")])).iloc[0])
-        missing = s.get("weight_source") == "MISSING" or not isinstance(s.get("weight_scheme"), str)
-        splittable = (not project and not missing
-                      and s.get("weight_source") in config.decomposition_weight_sources)
         if mode:
             r["explain_status"], r["explain_peers"] = mode, len(ref)
-            w_s = np.array([s.get(f"w_{k}", nan) for k in COMPONENTS], dtype=float)
-            w_g = (by_id.reindex(ref.index)[w_cols].mean().to_numpy(dtype=float)
-                   if set(w_cols) <= set(by_id.columns) else np.full(3, nan))
-            if mode == "MODEL_DECOMPOSITION":
-                r["gap"] = st.score_model - ref.score_model.mean()
-                r["ability_part"] = st.exp_model - ref.exp_model.mean()
-                for gname in ABILITY_GROUPS:
-                    r[f"ability_{gname}"] = st[f"shap_{gname}"] - ref[f"shap_{gname}"].mean()
-                comp_g = np.array([ref[f"comp_model_{k}"].mean() for k in COMPONENTS])
+            model = mode == "MODEL_DECOMPOSITION"
+            col = "model" if model else "raw"
+            r["gap"] = st[f"score_{col}"] - ref[f"score_{col}"].mean()
+            if not splittable:
+                if model:
+                    r["ability_part"] = st.exp_model - ref.exp_model.mean()
+                    for gname in ABILITY_GROUPS:
+                        r[f"ability_{gname}"] = st[f"shap_{gname}"] - ref[f"shap_{gname}"].mean()
+                r["class_part"] = r["gap"] - (r["ability_part"] if model else 0.0)
             else:
-                r["gap"] = st.score_raw - ref.score_raw.mean()
-                comp_g = np.array([ref[f"comp_raw_{k}"].mean() for k in COMPONENTS])
-            r["class_part"] = r["gap"] - (r["ability_part"] if mode == "MODEL_DECOMPOSITION" else 0.0)
-            if splittable:
+                w_s = np.array([s.get(f"w_{k}", nan) for k in COMPONENTS], dtype=float)
+                d = lambda c: st[c] - ref[c].mean()          # NaN-skipping peer mean
+                ability, groups = 0.0, {gname: 0.0 for gname in ABILITY_GROUPS}
                 for i, k in enumerate(COMPONENTS):
                     if w_s[i] == 0:
-                        diff = 0.0
-                    elif mode == "MODEL_DECOMPOSITION":
-                        diff = st[f"resid_{k}"] - ref[f"resid_{k}"].mean()   # NaN-skipping peer mean
+                        r[f"class_{k}"] = 0.0
+                        continue
+                    # A component without a usable forecast/value is left to off_formula.
+                    if model:
+                        de, dr = d(f"exp_{k}"), d(f"resid_{k}")
+                        if np.isfinite(de) and np.isfinite(dr):
+                            ability += w_s[i] * de
+                            for gname in ABILITY_GROUPS:
+                                groups[gname] += w_s[i] * d(f"shapc_{k}_{gname}")
+                        r[f"class_{k}"] = float(w_s[i] * dr) if np.isfinite(dr) and np.isfinite(de) else 0.0
                     else:
-                        diff = st[f"comp_raw_{k}"] - ref[f"comp_raw_{k}"].mean()
-                    # A component without a usable model/value is left to off_formula.
-                    r[f"class_{k}"] = float(w_s[i] * diff) if np.isfinite(diff) else 0.0
-                mixed = bool(s.get("peer_scheme_mixed")) and np.isfinite(w_g).all()
-                r["class_structure"] = float(np.sum((w_s - w_g) * comp_g)) if mixed else 0.0
+                        dc = d(f"comp_raw_{k}")
+                        r[f"class_{k}"] = float(w_s[i] * dc) if np.isfinite(dc) else 0.0
+                if model:
+                    r["ability_part"] = float(ability)
+                    for gname in ABILITY_GROUPS:
+                        r[f"ability_{gname}"] = float(groups[gname])
+                r["class_part"] = r["gap"] - (r["ability_part"] if model else 0.0)
+                mixed = bool(s.get("peer_scheme_mixed"))
+                if mixed:
+                    w_g = by_id.reindex(ref.index)[w_cols].mean().to_numpy(dtype=float)
+                    comp_g = np.array([ref[f"comp_{col}_{k}"].mean() for k in COMPONENTS])
+                    r["class_structure"] = float(np.nansum((w_s - w_g) * comp_g))
+                else:
+                    r["class_structure"] = 0.0
+                # Same scheme everywhere: this remainder is exactly the mean formula residual gap.
                 r["class_off_formula"] = (r["class_part"] - sum(r[f"class_{k}"] for k in COMPONENTS)
                                           - r["class_structure"])
         r["main_cause"], r["recommended_action"] = _cause_and_action(

@@ -1,9 +1,11 @@
+import pytest
 from fastapi.testclient import TestClient
 from app.main import app
 import time
 
 client=TestClient(app)
 
+@pytest.mark.slow
 def test_ui_and_demo_analysis():
     r=client.get('/')
     assert r.status_code==200 and 'NEU' in r.text

@@ -11,8 +11,10 @@ Luồng: `engine` (làm sạch, đặc trưng lịch sử) → `modeling` (Ridge
 - Không đổi hành vi hiện có ngoài phạm vi spec (công thức δ, Z, tín hiệu, nhãn, TCI giữ nguyên).
 - Không ghi đè điểm gốc; điểm 0 và điểm thiếu không bao giờ bị hiệu chỉnh.
 - Ngưỡng mới phải khai báo trong `config.py`, không hard-code.
-- Sau mỗi Phase: chạy `python -m pytest tests -q`. Nếu Phase làm đổi kết quả (dự báo, nhãn, hiệu chỉnh),
-  chạy thêm pipeline trên dữ liệu thật và chỉ báo số tổng hợp (số lớp theo nhãn, MAE), so với lần trước.
+- Test nhanh: test chạy toàn pipeline hoặc API đánh dấu `@pytest.mark.slow`. Sau mỗi Phase chỉ chạy test
+  liên quan: `python -m pytest <file test của phần vừa sửa> -q -x -m "not slow"`. Toàn bộ pytest (kể cả slow)
+  chỉ chạy một lần trước khi nộp/demo. Kiểm tra trên dữ liệu thật chỉ khi Phase yêu cầu (vd Phase R).
+- Ưu tiên làm sớm việc tăng tốc SHAP (dùng lại mô hình đã huấn luyện, Phase 5 mục Hiệu năng).
 - Kết quả kiểm tra/benchmark ghi ra file trong `reports/`; trong chat chỉ tóm tắt vài dòng, không in bảng lớn.
 - Tên cột kết quả dùng tiếng Anh; câu giải thích cho người dùng viết tiếng Việt.
 
@@ -22,7 +24,7 @@ Luồng: `engine` (làm sạch, đặc trưng lịch sử) → `modeling` (Ridge
   đổi theo năm (các năm đầu 10/20/70, các năm sau 10/40/50). Luôn lấy trọng số từ cột này,
   không tự ước lượng ngoài quy tắc Phase 1b. Cơ cấu chỉ dùng cho phần giải thích, không dùng để chọn nhóm tham chiếu.
 - QUYẾT ĐỊNH NHÓM: phần phát hiện phải giống hệt bản gốc; chỉ THÊM lớp giải thích. Việc tiếp theo: Phase R
-  (hoàn tác Phase 0, 1c và ràng buộc cùng cơ cấu), rồi Phase 2b mục B, rồi Phase 5.
+  (hoàn tác Phase 0, 1c và ràng buộc cùng cơ cấu), rồi Phase 2b mục B, rồi Phase 3b, rồi Phase 5.
 - Chỉ chạy MỘT phiên Claude Code trên repo này tại một thời điểm.
 - Cột trọng số là trọng số **suy ra** của BTC (không chính thức), trống ở 355/877 lớp; xử lý theo Phase 1b.
 - Đạt học phần: HP ≥ 4,5. Điểm 0 gồm cả vắng thi/bỏ học. Chỉ là điểm lần 1.
